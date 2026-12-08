@@ -88,7 +88,13 @@ namespace MSIFAITOOLS
                 // ── 标题栏 ──
                 Text = UiText.T("MSIF AI TOOLS  -  PDF 分解工具（坐标 + 文本 + 分类）");
                 lblAppSub.Text = UiText.T("PDF 分解工具 · 坐标 / 文本 / plu（pdfplumber 风格）");
-                chkDebug.Text = UiText.T("Debug（显示分步执行面板）");
+                // 「DEBUG」是固定英文：中文 / 日本語 都只显示 DEBUG，不进翻译表。
+                // 原来括号里的作用说明改放 ToolTip（中日各一份，由 UiText.P 按当前语言取）
+                chkDebug.Text = "DEBUG";
+                tipHeader.SetToolTip(chkDebug,
+                    UiText.P(
+                        "勾选后显示【③ 分步执行】面板（开始分解 / CMD 分析 / AI 分析 + 第 0 ~ 6 步）",
+                        "チェックすると【③ 段階実行】パネルを表示します（分解開始 / CMD 分析 / AI 分析 + 第 0〜6 段階）"));
                 btnAiSettings.Text = UiText.T("AI 設定");
                 lblDbHint.Text = UiText.T("SQL Server 接続：");
                 btnDbJp1.Text = UiText.T("接続① genpin");
@@ -106,7 +112,13 @@ namespace MSIFAITOOLS
                 grpInput.Text = UiText.T("①  输入设置");
                 lblFolder.Text = UiText.T("PDF 文件夹：");
                 btnBrowse.Text = UiText.T("浏览...");
-                chkCadSplit.Text = UiText.T("开始分解前先调用 CadPartSplitter 做零件分割（Part_NN.png 等）");
+                // 「CadSplit」是固定英文：中文 / 日本語 都只显示 CadSplit，不进翻译表；
+                // 原来括号里的说明改放 ToolTip（中日各一份，由 UiText.P 按当前语言取）
+                chkCadSplit.Text = "CadSplit";
+                tipHeader.SetToolTip(chkCadSplit,
+                    UiText.P(
+                        "开始分解前先调用 CadPartSplitter 做零件分割（Part_NN.png 等）",
+                        "分解開始前に CadPartSplitter で部品分割を実行（Part_NN.png など）"));
 
                 // ── ② 执行 / ③ 分步执行 ──
                 grpAction.Text = UiText.T("②  执行（一括执行：开始分解 → CMD 分析 → AI 分析 一次跑完）");
@@ -137,6 +149,10 @@ namespace MSIFAITOOLS
 
                 UpdateLanguageButtons();
                 ApplyDynamicLanguageTexts();
+
+                // 文字变了 → 按钮 / 勾选框的宽度也要按新文字重算（日本語更长），
+                // 再按当前窗口宽度排一次（见 Form1.ClassifyBarLayout.cs）
+                LayoutClassifyBar();
             }
             finally
             {

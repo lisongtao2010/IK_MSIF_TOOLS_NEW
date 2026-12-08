@@ -110,11 +110,28 @@
       <DependentUpon>Form1.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <!-- 【分类结果】底部工具条（摘要文字 / 选中即预览 勾选框 / 3 个按钮）的自适应排版：
+         窗口变窄时压缩文字、按钮按文字量变宽并自动换行，任何宽度下都不互相遮挡 -->
+    <Compile Include="Form1.ClassifyBarLayout.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="PdfPreviewForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <!-- PDF 预览窗口的外观（浅色扁平主题）：配色 / 工具栏分组竖线 / 纸面阴影 / 空白页提示。
+         只负责画与配色，排版在 PdfPreviewForm.cs 的 InitializeToolbarLayout / LayoutToolbar -->
+    <Compile Include="PdfPreviewForm.Style.cs">
+      <DependentUpon>PdfPreviewForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="PdfPreviewForm.Designer.cs">
       <DependentUpon>PdfPreviewForm.cs</DependentUpon>
+    </Compile>
+    <!-- PDF 预览窗口的【帮助】画面（工具栏右端「?」按钮打开：每个按钮 / 快捷键各自的作用，
+         中日双语文案写在代码里）。无 Designer：内容是一张自绘的「操作 → 说明」表 -->
+    <Compile Include="PdfPreviewHelpForm.cs">
+      <SubType>Form</SubType>
     </Compile>
     <!-- Excel 预览窗口（【分类结果】一览里选中 Excel 行时显示，无 Designer：界面用代码建） -->
     <Compile Include="AiSettingsForm.cs">
@@ -276,6 +293,12 @@
     <!-- AI 提示语：同一份文件既编译进 exe（兜底用），又复制到输出目录（可运行时编辑） -->
     <EmbeddedResource Include="Form1.resx">
       <DependentUpon>Form1.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="PartBasicInfoForm.resx">
+      <DependentUpon>PartBasicInfoForm.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="PdfPreviewForm.resx">
+      <DependentUpon>PdfPreviewForm.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Prompts\AiPartAnalyzer.Prompt.txt">
       <LogicalName>MSIFAITOOLS.Prompts.AiPartAnalyzer.Prompt.txt</LogicalName>

@@ -14,7 +14,11 @@ namespace MSIFAITOOLS
 {
     /// <summary>
     /// PDF 预览窗口（用 pdfium 渲染成位图）：在【分类结果】列表中选中一行时显示对应 PDF。
-    /// 支持翻页、放大 / 缩小、适合宽度、适合页面、实际大小、外部程序打开。
+    /// 支持翻页、放大 / 缩小、适合宽度、适合页面、实际大小、外部程序打开；
+    /// 工具栏右端的「?」按钮打开【帮助】（每个按钮与快捷键的作用说明，见 <see cref="PdfPreviewHelpForm"/>）。
+    /// 工具栏按钮参照 PDF 阅读器的写法：翻页 / 缩放<b>只放符号</b>（<c>◀</c> <c>▶</c> <c>🔍−</c> <c>🔍+</c>，
+    /// 作用见按钮的悬停提示，见 <see cref="InitializePan"/>），其余按钮是「<b>符号 + 文字</b>」
+    /// （<c>↔ 适合宽度</c> / <c>▣ 适合页面</c> / <c>1:1 实际大小</c> / <c>↗ 外部程序打开</c> / <c>× 关闭</c>）。
     /// 缩放：Ctrl + 鼠标滚轮（以鼠标位置为中心）；平移：「✋ 拖动」按钮开启后用左键拖动画面，任意模式下按住鼠标中键也可拖动。
     /// 页面上可以像 PDF 阅读器一样拖拽选择文字（双击选词、Ctrl+A 全选、Ctrl+C 复制选中文字），
     /// 文字位置由 PdfPig 的字形坐标提供，与 pdfium 渲染的位图对齐。
@@ -57,6 +61,46 @@ namespace MSIFAITOOLS
         /// （防止一路跳过分隔符、把旁边的文字一起框进红框里）。
         /// </summary>
         private const int FlashMaxExtraLength = 8;
+
+        // ───────────── 工具栏排版（按文字量自适应，见 InitializeToolbarLayout / LayoutToolbar） ─────────────
+
+        /// <summary>工具栏一行的设计高度（Designer 里 pnlToolbar.Height = 46）。换行时高度 = 行数 × 该值。</summary>
+        private const int ToolbarRowHeight = 46;
+
+        /// <summary>工具栏左端留白（与设计器一致）。</summary>
+        private const int ToolbarLeftMargin = 8;
+
+        /// <summary>工具栏右端留白（与设计器一致：1084 - (1030 + 28) = 26）。</summary>
+        private const int ToolbarRightMargin = 26;
+
+        /// <summary>工具栏同一行内相邻控件的间距（设计器里是 6 像素）。</summary>
+        private const int ToolbarGap = 6;
+
+        /// <summary>按钮文字左右留白（像素）：文字宽 + 该值 = 按钮不截断文字所需的最小宽度。</summary>
+        private const int ButtonTextPadding = 16;
+
+        /// <summary>设计器里的按钮高度（用来反推当前字体 / DPI 的缩放倍数）。</summary>
+        private const int ToolbarDesignButtonHeight = 28;
+
+        /// <summary>设计器里按钮的上边距（y = 9）。</summary>
+        private const int ToolbarDesignButtonTop = 9;
+
+        /// <summary>设计器里页码 / 缩放比例两个标签的上边距（y = 15，竖向居中）。</summary>
+        private const int ToolbarDesignLabelTop = 15;
+
+        /// <summary>
+        /// 工具栏左对齐控件在设计器里的 X（中文模式的排列基准；文字变长 / 窗口变窄时在此基础上右移、加宽、换行）。
+        /// 顺序与 <see cref="InitializeToolbarLayout"/> 里建的表一致：
+        /// ◀ / ▶ / 页码 / 🔍− / 🔍+ / 缩放比例 / ↔ 适合宽度 / ▣ 适合页面 / 1:1 实际大小 / ✋ 拖动。
+        /// （翻页与缩放按钮只放符号，按钮做得窄一些，和 PDF 阅读器的工具条一致）
+        /// </summary>
+        private static readonly int[] ToolbarLeftBaseX = { 8, 48, 88, 184, 234, 284, 346, 448, 550, 652 };
+
+        /// <summary>工具栏左对齐控件在设计器里的宽度（当「不能再窄」的下限）。</summary>
+        private static readonly int[] ToolbarLeftBaseWidths = { 34, 34, 90, 44, 44, 56, 96, 96, 96, 84 };
+
+        /// <summary>工具栏右端三个按钮（↗ 外部程序打开 / × 关闭 / ? 帮助）在设计器里的宽度（下限）。</summary>
+        private static readonly int[] ToolbarRightBaseWidths = { 110, 76, 28 };
 
         private PdfDocument _document;
 
@@ -134,6 +178,21 @@ namespace MSIFAITOOLS
         /// <summary>鼠标滚轮消息过滤器（Ctrl + 滚轮缩放，普通滚轮滚动画布）。</summary>
         private CanvasWheelMessageFilter _wheelFilter;
 
+        /// <summary>
+        /// 工具栏左对齐控件（顺序 = 设计器里的排列顺序）。
+        /// <c>null</c> = 还没调用 <see cref="InitializeToolbarLayout"/>。
+        /// </summary>
+        private Control[] _toolbarLeftControls;
+
+        /// <summary>工具栏右端贴右边的三个按钮（外部程序打开 / 关闭 / ? 帮助）。</summary>
+        private Control[] _toolbarRightControls;
+
+        /// <summary>正在重排工具栏（防止改工具栏高度引起的重入）。</summary>
+        private bool _layingOutToolbar;
+
+        /// <summary>排版过程中又收到了尺寸变化（本次排完后再排一遍）。</summary>
+        private bool _toolbarLayoutPending;
+
         public PdfPreviewForm()
         {
             InitializeComponent();
@@ -145,7 +204,14 @@ namespace MSIFAITOOLS
             // 右键菜单项要在这一步之前建好，挂接时才能一起记下中文原文
             UiLocalization.Attach(this);
 
+            // 工具栏按文字量自适应（日语文字更长 / 窗口拖窄时不被截断）：要在 UiLocalization.Attach 之后，
+            // 这样语言切换时先刷文字、再重排（见 LayoutToolbar）
+            InitializeToolbarLayout();
+
             InitializePan();
+
+            // 浅色扁平外观（配色 / 分隔线 / 纸面阴影 / 空白页提示），见 PdfPreviewForm.Style.cs
+            InitializePreviewTheme();
         }
 
         /// <summary>缩放方式。</summary>
@@ -563,7 +629,7 @@ namespace MSIFAITOOLS
         /// <summary>刷新状态栏（文件名 / 页码 / 缩放比例）。</summary>
         private void UpdateStatus()
         {
-            lblStatus.ForeColor = Color.FromArgb(52, 73, 94);
+            lblStatus.ForeColor = PreviewStatusTextColor;
 
             if (_document == null)
             {
@@ -604,7 +670,7 @@ namespace MSIFAITOOLS
         private void ShowError(string message)
         {
             UiLocalization.SetText(lblStatus, message);
-            lblStatus.ForeColor = Color.FromArgb(198, 40, 40);
+            lblStatus.ForeColor = PreviewStatusErrorColor;
         }
 
         /// <summary>统一弹窗：标题 / 正文都按当前语言翻译（正文里的动态部分由对照表的模板匹配处理）。</summary>
@@ -742,6 +808,15 @@ namespace MSIFAITOOLS
             Close();
         }
 
+        /// <summary>
+        /// 打开【帮助】窗口：工具栏每个按钮、画面上的鼠标 / 快捷键各自是做什么的（中文 / 日本語）。
+        /// 模态显示，关闭后回到预览窗口的当前页与缩放，不改变任何状态。
+        /// </summary>
+        private void BtnHelp_Click(object sender, EventArgs e)
+        {
+            PdfPreviewHelpForm.ShowHelp(this);
+        }
+
         /// <summary>画布尺寸变化：延迟重新渲染，避免拖动窗口时反复渲染。</summary>
         private void PnlCanvas_Resize(object sender, EventArgs e)
         {
@@ -859,11 +934,28 @@ namespace MSIFAITOOLS
         /// 初始化平移（小手）与滚轮支持：按钮提示、进程级滚轮过滤器。
         /// 滚轮用消息过滤器处理，因为 WM_MOUSEWHEEL 只发给有焦点的控件，
         /// 若只在 Form.WndProc 里处理，点过工具栏按钮后（焦点在按钮上）就会失效。
+        /// <para>
+        /// 工具栏上的「◀」「▶」「🔍−」「🔍+」只有符号没有文字（见设计器），
+        /// 所以这里把每个按钮的作用登记成工具提示：鼠标停一下就看得懂，中文 / 日本語 都会切换。
+        /// </para>
         /// </summary>
         private void InitializePan()
         {
             ToolTip tip = new ToolTip(components);
 
+            // 只有符号的按钮：悬停提示写清「做什么 + 对应快捷键」
+            UiLocalization.SetToolTip(tip, btnPrev, "上一页（← / PageUp）");
+            UiLocalization.SetToolTip(tip, btnNext, "下一页（→ / PageDown）");
+            UiLocalization.SetToolTip(tip, btnZoomOut, "缩小一档（- / Ctrl+滚轮）");
+            UiLocalization.SetToolTip(tip, btnZoomIn, "放大一档（+ / Ctrl+滚轮）");
+            UiLocalization.SetToolTip(tip, btnFitWidth, "按窗口宽度显示");
+            UiLocalization.SetToolTip(tip, btnFitPage, "整页显示在窗口内");
+            UiLocalization.SetToolTip(tip, btnActualSize, "实际大小（100%）");
+            UiLocalization.SetToolTip(tip, btnHelp, "帮助：每个按钮与快捷键的说明");
+
+            // 带文字的按钮：说明「和别的按钮差在哪」
+            UiLocalization.SetToolTip(tip, btnOpenExternal, "用系统默认程序打开（Adobe Reader 等）");
+            UiLocalization.SetToolTip(tip, btnClose, "关闭预览（Esc）");
             UiLocalization.SetToolTip(tip, btnPan,
                 "开启后用左键按住页面拖动画面（任何模式下按住鼠标中键也可拖动）\nCtrl + 鼠标滚轮：以鼠标位置为中心缩放");
             UiLocalization.SetToolTip(tip, pnlCanvas, "Ctrl + 鼠标滚轮缩放，滚轮上下滚动画面");
@@ -902,20 +994,10 @@ namespace MSIFAITOOLS
         /// <summary>按当前拖动模式刷新「✋ 拖动」按钮与页面光标。</summary>
         private void UpdatePanButton()
         {
-            if (_isPanMode)
-            {
-                btnPan.BackColor = Color.FromArgb(204, 226, 247);
-                btnPan.ForeColor = Color.FromArgb(0, 80, 160);
-                btnPan.FlatAppearance.BorderColor = Color.FromArgb(0, 120, 215);
-                picPage.Cursor = Cursors.Hand;
-            }
-            else
-            {
-                btnPan.BackColor = Color.FromArgb(232, 237, 243);
-                btnPan.ForeColor = Color.FromArgb(52, 73, 94);
-                btnPan.FlatAppearance.BorderColor = Color.FromArgb(199, 208, 219);
-                picPage.Cursor = Cursors.Default;
-            }
+            // 两种状态的颜色（淡蓝高亮 / 与其它按钮一致）见 PdfPreviewForm.Style.cs
+            ApplyPanButtonStyle(_isPanMode);
+
+            picPage.Cursor = _isPanMode ? Cursors.Hand : Cursors.Default;
         }
 
         /// <summary>开始拖动画面（记住起始鼠标位置与滚动偏移）。</summary>
@@ -1990,7 +2072,7 @@ namespace MSIFAITOOLS
             try
             {
                 Clipboard.SetText(text);
-                lblStatus.ForeColor = Color.FromArgb(52, 73, 94);
+                lblStatus.ForeColor = PreviewStatusTextColor;
                 UiLocalization.SetText(lblStatus, "已复制 " + text.Length + " 个字符到剪贴板。");
             }
             catch (Exception ex)
@@ -2032,26 +2114,274 @@ namespace MSIFAITOOLS
             UpdateStatus();
         }
 
-        /// <summary>统一工具栏按钮外观（与主窗口风格保持一致）。</summary>
+        /// <summary>统一工具栏按钮外观（浅色扁平主题，配色见 PdfPreviewForm.Style.cs）。</summary>
         private void ApplyButtonStyle()
         {
-            foreach (Control control in pnlToolbar.Controls)
-            {
-                Button button = control as Button;
+            ApplyPreviewButtonStyle();
+        }
 
-                if (button == null)
+        /// <summary>
+        /// 初始化工具栏的「按文字量自适应」排版（见 <see cref="LayoutToolbar"/>）。
+        /// <para>
+        /// 设计器里的宽度是按<b>中文</b>最短的写法定的；切到日本語后文字明显变长
+        /// （↔ 适合宽度 → ↔ 幅に合わせる、▣ 适合页面 → ▣ ページ全体を表示、↗ 外部程序打开 → ↗ 外部アプリで開く），
+        /// 固定宽度会把文字截断；窗口被拖窄时「↗ 外部程序打开」「× 关闭」还会压到左边的按钮上。
+        /// 所以这里改成按实际文字量排版，一行放不下就换行。
+        /// </para>
+        /// </summary>
+        private void InitializeToolbarLayout()
+        {
+            _toolbarLeftControls = new Control[]
+            {
+                btnPrev, btnNext, lblPageInfo, btnZoomOut, btnZoomIn,
+                lblZoom, btnFitWidth, btnFitPage, btnActualSize, btnPan
+            };
+
+            _toolbarRightControls = new Control[] { btnOpenExternal, btnClose, btnHelp };
+
+            // 设计器里这三个按钮是「右锚定」：位置改由 LayoutToolbar 计算，
+            // 锚定会在窗口变宽时先按老宽度把它们挪一遍，这里取消掉（位置始终由 LayoutToolbar 决定）
+            btnOpenExternal.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            btnClose.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            btnHelp.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+
+            pnlToolbar.SizeChanged += PnlToolbar_SizeChanged;
+
+            // 界面语言切换时 UiLocalization 先刷文字（它比这里早挂接），这里随后按新文字重排
+            UiText.LanguageChanged += UiText_LanguageChanged;
+
+            LayoutToolbar();
+        }
+
+        /// <summary>工具栏宽度变了（窗口缩放）：重新排版（可能要换行 / 收回一行）。</summary>
+        private void PnlToolbar_SizeChanged(object sender, EventArgs e)
+        {
+            LayoutToolbar();
+        }
+
+        /// <summary>界面语言切换了：按钮文字变长 / 变短，重新排版。</summary>
+        private void UiText_LanguageChanged(object sender, EventArgs e)
+        {
+            LayoutToolbar();
+        }
+
+        /// <summary>
+        /// 按<b>当前语言的实际文字量</b>和<b>当前窗口宽度</b>重排工具栏：
+        /// <list type="number">
+        /// <item>按钮文字放不下时自动加宽（设计器里的宽度当下限，中文模式排版与设计器一致）；</item>
+        /// <item>一行放不下时自动换到下一行，并把工具栏加高（行数 × 46），按钮之间不会互相遮挡；</item>
+        /// <item>「外部程序打开」「关闭」优先贴右边；右边放不下就跟着左排按钮 / 换行，始终完整可见。</item>
+        /// </list>
+        /// 窗口再变宽时自动收回一行。可重入安全（改工具栏高度会再触发一次 <see cref="PnlToolbar_SizeChanged"/>）。
+        /// </summary>
+        private void LayoutToolbar()
+        {
+            if (pnlToolbar == null || _toolbarLeftControls == null || _toolbarRightControls == null)
+            {
+                return;
+            }
+
+            if (_layingOutToolbar)
+            {
+                // 排版过程中改工具栏高度会再触发 SizeChanged：记下来，本次排完再排一遍
+                _toolbarLayoutPending = true;
+                return;
+            }
+
+            _layingOutToolbar = true;
+
+            try
+            {
+                do
                 {
-                    continue;
+                    _toolbarLayoutPending = false;
+                    LayoutToolbarCore();
+                }
+                while (_toolbarLayoutPending);
+            }
+            finally
+            {
+                _layingOutToolbar = false;
+            }
+        }
+
+        /// <summary>
+        /// <see cref="LayoutToolbar"/> 的实际排版（重入保护在调用方）。
+        /// 中文 + 窗口够宽时排出来的位置与设计器一致（误差 ≤ 2 像素）；日语 / 窄窗口才加宽、换行。
+        /// </summary>
+        private void LayoutToolbarCore()
+        {
+            int panelWidth = pnlToolbar.ClientSize.Width;
+
+            if (panelWidth <= 0)
+            {
+                return;
+            }
+
+            float scale = GetToolbarScale();
+            int rowHeight = Math.Max(1, (int)Math.Round(ToolbarRowHeight * scale));
+            int gap = Math.Max(2, (int)Math.Round(ToolbarGap * scale));
+            int leftMargin = (int)Math.Round(ToolbarLeftMargin * scale);
+            int rightMargin = (int)Math.Round(ToolbarRightMargin * scale);
+
+            int row = 0;
+            int x = leftMargin;
+            int lastEnd = leftMargin;
+            int firstRowEnd = leftMargin;
+
+            for (int index = 0; index < _toolbarLeftControls.Length; index++)
+            {
+                Control control = _toolbarLeftControls[index];
+                int width = GetToolbarControlWidth(control,
+                    index < ToolbarLeftBaseWidths.Length ? ToolbarLeftBaseWidths[index] : control.Width, scale);
+
+                // 这一行放不下 → 换到下一行（第一个控件不换行，否则会空转）
+                if (index > 0 && x + width > panelWidth - leftMargin)
+                {
+                    row++;
+                    x = leftMargin;
                 }
 
-                button.BackColor = Color.FromArgb(232, 237, 243);
-                button.ForeColor = Color.FromArgb(52, 73, 94);
-                button.FlatStyle = FlatStyle.Flat;
-                button.FlatAppearance.BorderColor = Color.FromArgb(199, 208, 219);
-                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(217, 226, 236);
-                button.Cursor = Cursors.Hand;
-                button.UseVisualStyleBackColor = false;
+                // 第 0 行按设计器的位置对齐（中文模式与设计器一致）；换行后从左边重新排
+                if (row == 0 && index < ToolbarLeftBaseX.Length)
+                {
+                    int baseX = (int)Math.Round(ToolbarLeftBaseX[index] * scale);
+
+                    if (x < baseX)
+                    {
+                        x = baseX;
+                    }
+                }
+
+                PlaceToolbarControl(control, x, row, width, rowHeight);
+
+                if (row == 0)
+                {
+                    // 记下第 1 行排到哪儿：「外部程序打开」「关闭」优先跟第 1 行摆在同一行（与设计器一致）
+                    firstRowEnd = x + width;
+                }
+
+                x += width + gap;
+                lastEnd = x - gap;
             }
+
+            int leftRow = row;
+            int rightWidth = 0;
+
+            for (int index = 0; index < _toolbarRightControls.Length; index++)
+            {
+                rightWidth += GetToolbarControlWidth(_toolbarRightControls[index],
+                    index < ToolbarRightBaseWidths.Length ? ToolbarRightBaseWidths[index] : 0, scale);
+
+                if (index < _toolbarRightControls.Length - 1)
+                {
+                    rightWidth += gap;
+                }
+            }
+
+            int rightRow;
+            int rightStart;
+            int rightAligned = panelWidth - rightMargin - rightWidth;
+
+            if (rightAligned >= firstRowEnd + gap)
+            {
+                // ① 和第 1 行摆在同一行、贴右边（与设计器一致）
+                rightRow = 0;
+                rightStart = rightAligned;
+            }
+            else if (leftRow > 0 && rightAligned >= lastEnd + gap)
+            {
+                // ② 第 1 行放不下，但左排最后那一行还有富余：跟它同一行、贴右边
+                rightRow = leftRow;
+                rightStart = rightAligned;
+            }
+            else if (leftRow == 0 && lastEnd + gap + rightWidth <= panelWidth - leftMargin)
+            {
+                // ③ 第 1 行贴右边差一点：退一步「紧跟在左排按钮后面」（右端留白略小于设计值，仍完整可见）
+                rightRow = 0;
+                rightStart = lastEnd + gap;
+            }
+            else
+            {
+                // ④ 都放不下：换到左排下面一行贴右边（窗口极窄时退化为从左边排）
+                rightRow = leftRow + 1;
+                rightStart = Math.Max(leftMargin, rightAligned);
+            }
+
+            int rightX = rightStart;
+
+            for (int index = 0; index < _toolbarRightControls.Length; index++)
+            {
+                Control control = _toolbarRightControls[index];
+                int width = GetToolbarControlWidth(control,
+                    index < ToolbarRightBaseWidths.Length ? ToolbarRightBaseWidths[index] : 0, scale);
+
+                PlaceToolbarControl(control, rightX, rightRow, width, rowHeight);
+                rightX += width + gap;
+            }
+
+            // 工具栏高度 = 行数 × 一行的高（换行时下面的画布自动让出空间）
+            int height = (Math.Max(leftRow, rightRow) + 1) * rowHeight;
+
+            if (pnlToolbar.Height != height)
+            {
+                pnlToolbar.Height = height;
+            }
+
+            // 分组竖线 / 下沿分隔线要跟着新的控件位置重画（见 PdfPreviewForm.Style.cs）
+            pnlToolbar.Invalidate();
+        }
+
+        /// <summary>
+        /// 工具栏当前的字体 / DPI 缩放倍数：设计器里按钮高 28，按 <c>btnPrev</c> 的实际高度反推
+        /// （窗口字体被系统 DPI 放大时控件高度会一起变大）。
+        /// </summary>
+        private float GetToolbarScale()
+        {
+            float scale = btnPrev == null || btnPrev.Height <= 0
+                ? 1F
+                : btnPrev.Height / (float)ToolbarDesignButtonHeight;
+
+            return scale <= 0F ? 1F : scale;
+        }
+
+        /// <summary>
+        /// 控件不截断文字所需的最小宽度 = max(设计器里的宽度, 文字宽 + 左右留白)。
+        /// 中文模式文字短 → 取设计宽度（排版与设计器一致）；日语 / 大字体时取文字宽（按钮变宽，文字完整显示）。
+        /// </summary>
+        /// <param name="control">工具栏上的按钮 / 标签。</param>
+        /// <param name="designWidth">设计器里这个控件的宽度（下限）。</param>
+        /// <param name="scale">当前字体 / DPI 缩放倍数（见 <see cref="GetToolbarScale"/>）。</param>
+        private static int GetToolbarControlWidth(Control control, int designWidth, float scale)
+        {
+            int minimum = Math.Max(0, (int)Math.Round(designWidth * scale));
+
+            if (control == null)
+            {
+                return minimum;
+            }
+
+            int text = TextRenderer.MeasureText(control.Text ?? string.Empty, control.Font).Width +
+                (int)Math.Round(ButtonTextPadding * scale);
+
+            return Math.Max(minimum, text);
+        }
+
+        /// <summary>把控件放到工具栏的第 <paramref name="row"/> 行（第 0 行 = 设计器里的位置）。</summary>
+        /// <param name="control">要摆放的控件。</param>
+        /// <param name="x">左边位置。</param>
+        /// <param name="row">行号（0 起）。</param>
+        /// <param name="width">宽度（见 <see cref="GetToolbarControlWidth"/>）。</param>
+        /// <param name="rowHeight">一行的像素高度。</param>
+        private void PlaceToolbarControl(Control control, int x, int row, int width, int rowHeight)
+        {
+            // 竖向位置按「设计器里的上边距 × 缩放 + 行 × 行高」算：
+            // 与行高用同一个缩放倍数，所以大字体时也始终对齐（不依赖控件当前的 Top）
+            float scale = rowHeight / (float)ToolbarRowHeight;
+            int baseTop = (int)Math.Round(
+                (control is Label ? ToolbarDesignLabelTop : ToolbarDesignButtonTop) * scale);
+
+            control.SetBounds(x, baseTop + row * rowHeight, width, control.Height);
         }
 
         /// <summary>Windows 消息：鼠标滚轮（Ctrl + 滚轮缩放、滚轮滚动画布）。</summary>
@@ -2108,6 +2438,14 @@ namespace MSIFAITOOLS
             {
                 Application.RemoveMessageFilter(_wheelFilter);
                 _wheelFilter = null;
+            }
+
+            // 工具栏排版用的挂接（语言切换 / 工具栏尺寸）随窗口一起解除
+            UiText.LanguageChanged -= UiText_LanguageChanged;
+
+            if (pnlToolbar != null)
+            {
+                pnlToolbar.SizeChanged -= PnlToolbar_SizeChanged;
             }
 
             CloseDocument();

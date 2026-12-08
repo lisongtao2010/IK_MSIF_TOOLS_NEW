@@ -92,6 +92,16 @@ namespace MSIFAITOOLS
             InitializeComponent();
             InitializeClassifyGrid();
 
+            // 【分类结果】底部工具条的宽度一变（拉窗口 / 切全画面）就重排：
+            // 摘要文字会被压缩，按钮宽度按文字量算，必要时换行 —— 保证按钮不会压在文字 / 勾选框上
+            // （真正的排版基准在 Form1_Shown 里记录，见 Form1.ClassifyBarLayout.cs）
+            pnlClassifyBar.SizeChanged += ClassifyBar_SizeChanged;
+
+            // 勾选框在设计画面里是 AutoSize（宽度跟着文字变）：先改成固定宽度，
+            // 免得 ApplyLanguage() 换成日本語之后再记录「设计基准」时，把变宽后的宽度当成设计值
+            // （之后的宽度由 Form1.ClassifyBarLayout.cs 的 MeasureClassifyBarText 按当前文字算）
+            chkAutoPreview.AutoSize = false;
+
             // AI 调用的 token 用量：ChatCompletionClient 每次成功调用后报告，这里写进【运行日志】
             // （分析与【AI 设置】的测试连接都会经过它；AppendLog 内部会切到 UI 线程）
             ChatCompletionClient.UsageReported += ChatCompletionClient_UsageReported;
@@ -128,6 +138,10 @@ namespace MSIFAITOOLS
             // 标题栏 Debug 默认不勾选：③ 分步执行 整块收起，④ 运行日志 直接接在 ② 下面撑满。
             // 放在 Shown 里再算一次，用的是 DPI / 字体自动缩放之后的真实尺寸。
             ApplyStepsPanelLayout();
+
+            // 【分类结果】底部工具条：同样要在自动缩放之后记录排版基准（设计器坐标已被放大），
+            // 再按当前宽度排一次 —— 窗口窄 / 日本語时自动压缩文字、按钮换行，不会互相遮挡
+            InitializeClassifyBarLayout();
         }
 
         /// <summary>
@@ -2822,6 +2836,12 @@ namespace MSIFAITOOLS
 
             // 左 / 右 / 底留白直接取 ② 执行 的设计左边距（20px），块间距取 ③ 与 ② 之间的设计间距（6px）：
             // 都是控件运行时的真实值，DPI / 字体自动缩放把尺寸放大后依然保持均匀留白。
+            //
+            // ①/② 的高度（84 / 68）已经在设计器里压小、按钮高度也改成 34（① 的【浏览】25），
+            // 省下的高度全部给 ④ 运行日志：
+            //   ③ 显示 → ④ 贴 ③ 下面；③ 收起（默认）→ ④ 贴 ② 下面，两种情况都撑到内容区底部。
+            // 以后若再改 ①/② 的高度，**④ 会自动跟着变**，但设计器里 grpSteps.Top 必须同步改，
+            // 让「grpSteps.Top − grpAction.Bottom」仍等于 6，否则 ①→② 与 ②→③ 的间距会不一样。
             int margin = grpAction.Left;
             int gap = Math.Max(0, grpSteps.Top - grpAction.Bottom);
             int width = pnlContent.ClientSize.Width - margin * 2;
