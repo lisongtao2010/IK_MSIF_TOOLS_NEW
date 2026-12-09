@@ -215,6 +215,9 @@
     <Compile Include="Services\CmdKindMatcher.cs" />
     <Compile Include="Services\CmdTzPartCollector.cs" />
     <Compile Include="Services\CmdCalloutPartSplitter.cs" />
+    <!-- 「部品コード」的 R/L 成对写法（ABCR/L / ABCL/R）拆成 2 行（ABCR + ABCL）：
+         部品基本信息画面一览表示时与【保存】时都用它（见 PartBasicInfoForm 的 LoadParts / SaveParts） -->
+    <Compile Include="Services\PartCodePairSplitter.cs" />
     <Compile Include="Services\CmdAnalysisStep.cs" />
     <Compile Include="Services\CmdUsageKindCollector.cs" />
     <Compile Include="Services\XlsxSheetReader.cs" />

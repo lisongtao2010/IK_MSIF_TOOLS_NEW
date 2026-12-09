@@ -98,6 +98,17 @@ namespace MSIFAITOOLS
         /// </summary>
         private static readonly Color PartCodeGuessBackColor = Color.FromArgb(255, 192, 203);
 
+        /// <summary>
+        /// 「部品コード」为空、按「部品名」从部材 mapping 表（<c>DL_BuhinBuzaiMapping</c>）自动取得部品CD 时
+        /// 该单元格的背景色（<b>红色</b>）+ 文字色（<b>白色</b>）：
+        /// 比推定值的粉红色（<see cref="PartCodeGuessBackColor"/>）更醒目 ——
+        /// 这个值不是图纸 / CSV 给的，而是按部品名 从 mapping 表 补进来的，需要人工确认。
+        /// </summary>
+        private static readonly Color PartCodeMappingBackColor = Color.FromArgb(255, 0, 0);
+
+        /// <summary>「部品コード」= 从部材 mapping 表 自动取得时的文字颜色（白字 + 红底）。</summary>
+        private static readonly Color PartCodeMappingForeColor = Color.White;
+
         /// <summary>部品マスタ 索引（部品名 → 部品コード）；第一次用到时读一次 CSV。</summary>
         private CmdPartMasterIndex _partMasterIndex;
 
@@ -429,6 +440,11 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 从 SQLite 读取当前図番的部品基本信息并填充表格（异常不会抛出，只显示在画面上）。
+        /// <para>
+        /// 读出后先按「部品コード 的 R/L 成对写法」拆条（<c>ABCR/L</c> / <c>ABCL/R</c> →
+        /// <c>ABCR</c> + <c>ABCL</c> 两条，见 <see cref="PartCodePairSplitter"/>），再填表格 ——
+        /// 所以一览里看到的就是左右分开的两条；点【保存】后数据库里也是两条。
+        /// </para>
         /// </summary>
         private void LoadParts()
         {
@@ -462,6 +478,12 @@ namespace MSIFAITOOLS
             UiLocalization.SetText(lblDatabase, "数据库：" + databasePath);
 
             SetDirty(false);
+
+            // 一览表示时：部品コード 写成 R/L 成对（ABCR/L / ABCL/R）的行 → 拆成 ABCR 与 ABCL 两条
+            // （规则见 Services\PartCodePairSplitter.cs：第 1 条沿用原番号、第 2 条接最大番号之后，
+            //  其余各列原样复制、数量不折半，备注里记「R/L分割：原部品コード」）
+            parts = PartCodePairSplitter.Split(parts);
+
             PopulateParts(parts);
 
             if (error != null)
@@ -532,7 +554,7 @@ namespace MSIFAITOOLS
                     // 整行背景 = 数据来源 / 特注 / 是否被分割（淡绿 / 淡蓝 / 淡粉 / 淡紫）
                     ApplyRowStyle(row);
 
-                    // 部品コード 为空的行：按部品名 从部品マスタ 推定，并标粉红色提醒确认
+                    // 部品コード 为空的行：按部品名 从部材 mapping 表 / 部品マスタ 自动补，并标色提醒确认
                     ApplyPartCodeGuess(row, true);
                 }
             }
@@ -577,6 +599,14 @@ namespace MSIFAITOOLS
             AddColumn("colQuantity", "数量", 56, DataGridViewContentAlignment.MiddleCenter, false);
             AddColumn("colCutSize", "切断寸法", 100, DataGridViewContentAlignment.MiddleLeft, false);
             AddColumn("colPartCode", "部品コード", 102, DataGridViewContentAlignment.MiddleLeft, false);
+            // 表头提示：说明「空值自动补」的两种颜色，以及「R/L 成对写法自动拆成 2 行」
+            dgvParts.Columns["colPartCode"].HeaderCell.ToolTipText =
+                "「部品コード」为空的格子：程序按「部品名」自动补值 ——\n" +
+                "  红底白字 = 从部材 mapping 表（DL_BuhinBuzaiMapping）取得的部品CD（请确认）\n" +
+                "  粉红色 = 从部品マスタ 推定的值（请确认）\n" +
+                "部品コード 写成 R/L 成对（如 ABC123R/L、ABC123L/R）的行：\n" +
+                "  一览显示时自动拆成 2 行（ABC123R 与 ABC123L），备注里记「R/L分割：ABC123R/L」；\n" +
+                "  点【保存】后数据库里也是 2 行（数量按原样复制，需要时手工改）。";
             // 参照元 = 该行的「図番」的前 10 位：画面上允许手工编辑（对照图纸 / 导出 Excel 时方便），
             // 但登录数据库时统一由 PartBasicInfoRepository.BindInsertParameters 按 ResolveReferenceTag
             // 覆盖成「図番」的前 10 位（老数据库打开时也会把不等于该值的行改成同样的前 10 位），
@@ -612,6 +642,7 @@ namespace MSIFAITOOLS
                 "  淡粉 = 特注（特注 = 1）\n" +
                 "  淡紫 = 被分割的行（备注含「位置：」，第 2 步按圈号拆出来的）\n" +
                 "  白色 = 其它（特注品.json / AI 分析 / 手工追加）\n" +
+                "「部品コード」单元格的红色 = 按部品名 从部材 mapping 表（DL_BuhinBuzaiMapping）自动取得的部品CD（需确认）\n" +
                 "「部品コード」单元格的粉红色 = 按部品名 从部品マスタ 推定的值（需确认）";
             AddColumn("colLoginTime", "登录时间", 130, DataGridViewContentAlignment.MiddleCenter);
             // 行号 = 画面行号（Excel 最左侧那一列）：只读，追加 / 删除行后自动重排（RenumberRows），
@@ -1130,6 +1161,11 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 校验表格内容并整体保存到数据库，成功后重新载入画面。
+        /// <para>
+        /// 保存前把「部品コード = R/L 成对写法」的行拆成两条（<see cref="PartCodePairSplitter"/>），
+        /// 与一览表示时的拆条一致 —— 画面上手工输入的 <c>ABCR/L</c> 保存后库里也是
+        /// <c>ABCR</c> / <c>ABCL</c> 两条。
+        /// </para>
         /// </summary>
         /// <returns>true = 已保存（或无修改）；false = 校验失败 / 保存失败 / 用户取消。</returns>
         private bool SaveParts()
@@ -1246,6 +1282,11 @@ namespace MSIFAITOOLS
                     "无法保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
+
+            // 部品コード 写成 R/L 成对（ABCR/L / ABCL/R）的行：保存时也拆成两条 ——
+            // 与一览表示时的拆条规则完全一致（见 Services\PartCodePairSplitter.cs），
+            // 所以画面上手工输入的 R/L 写法，保存后数据库里也是左右两条（保存后画面重新载入 = 2 行）。
+            parts = new List<PartBasicInfo>(PartCodePairSplitter.Split(parts));
 
             int blankCount = 0;
 
@@ -2438,19 +2479,33 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 「部品コード」为空的行：用「部品名」去部品マスタ（<c>部品マスタ\Tbl_部品マスタ.csv</c>）找部品コード。
+        /// 「部品コード」为空的行：按「部品名」自动补部品コード，并把该单元格上色（提醒需要人工确认）。
+        /// <para>
+        /// ① <b>先查部材 mapping 表</b>（SQL Server <c>DL_BuhinBuzaiMapping</c>：部品名 → 部品CD，
+        /// 见 <see cref="BuhinBuzaiMappingCatalog.GetBuhinCdsByBuhinName"/>）：
+        /// </para>
+        /// <list type="bullet">
+        ///   <item>只命中 1 个 → 填进单元格，单元格标成<b>红底白字</b>（<see cref="PartCodeMappingBackColor"/>）；</item>
+        ///   <item>命中多个（材質 / 色 不同）→ 按表里的<b>第 1 条</b>填进单元格，同样标红，
+        ///     ToolTip 里列出全部候选（顺序 = 读表顺序，服务器 / 本机都是 <c>ORDER BY BuhinCd …</c>）；</item>
+        ///   <item>一个都没有 → 进入 ②。</item>
+        /// </list>
+        /// <para>
+        /// ② 再查部品マスタ（<c>部品マスタ\Tbl_部品マスタ.csv</c>）：
+        /// </para>
         /// <list type="bullet">
         ///   <item>只命中 1 个 → 填进单元格（推定值），并把该单元格标成<b>粉红色</b>；</item>
         ///   <item>命中多个（同一个部品名 对应材質 / 色 不同的多个部品コード）→ <b>不填</b>，只标粉红色，
         ///     ToolTip 里列出全部候选，让用户按材質 / 色 自己选；</item>
         ///   <item>一个都没有 / 部品名为空 → 只标粉红色，ToolTip 说明原因。</item>
         /// </list>
-        /// 已经有部品コード 的行清掉粉红色（= 不是推定值）。改了「部品名」之后会重新推定。
+        /// 已经有部品コード 的行清掉底色（= 不是自动补的值）。改了「部品名」之后会重新推定。
         /// </summary>
         /// <param name="row">要处理的行（<c>null</c> / 新增行时忽略）。</param>
         /// <param name="assignValue">
-        /// true = 允许把推定值填进单元格（载入明细 / 用户改了「部品名」时）；
-        /// false = 只更新粉红色标记和 ToolTip，<b>不动单元格里的值</b>
+        /// true = 允许把自动取得的值（部材 mapping 表的部品CD / 部品マスタ 的推定值）填进单元格
+        /// （载入明细 / 用户改了「部品名」时）；
+        /// false = 只更新底色标记和 ToolTip，<b>不动单元格里的值</b>
         /// （用户正在手工改「部品コード」时，不要把刚清空的值又自动填回去）。
         /// </param>
         private void ApplyPartCodeGuess(DataGridViewRow row, bool assignValue)
@@ -2472,6 +2527,7 @@ namespace MSIFAITOOLS
                 // 已经有部品コード（图纸 / CSV / 用户填写）→ 不是推定值，恢复普通背景
                 // 提示仍保留整行来源说明（不然悬停这一格看不到数据来源）
                 cell.Style.BackColor = Color.Empty;
+                cell.Style.ForeColor = Color.Empty;
                 cell.ToolTipText = BuildRowToolTip(row);
 
                 return;
@@ -2479,6 +2535,7 @@ namespace MSIFAITOOLS
 
             // 没有部品コード 的行一律标粉红色（推定值 / 缺值都需要人工确认）
             cell.Style.BackColor = PartCodeGuessBackColor;
+            cell.Style.ForeColor = Color.Empty;
 
             string partName = GetCellText(row, "colPartName");
 
@@ -2491,6 +2548,94 @@ namespace MSIFAITOOLS
                 return;
             }
 
+            // ① 先看部材 mapping 表（DL_BuhinBuzaiMapping）：部品名 → 部品CD
+            //    （这张表就是本画面【保存】时登录 / 更新的对应关系，比部品マスタ CSV 更贴近现场）
+            IList<string> mappedCodes = GetMappedPartCodes(partName);
+
+            if (mappedCodes.Count == 1)
+            {
+                string mappedCode = mappedCodes[0];
+
+                // 红底白字 = 按部品名 从部材 mapping 表 自动取得的值（需要人工确认）
+                cell.Style.BackColor = PartCodeMappingBackColor;
+                cell.Style.ForeColor = PartCodeMappingForeColor;
+
+                if (!assignValue)
+                {
+                    // 用户正在手工改部品コード → 只告诉他 mapping 表 里是什么，不替他填
+                    cell.ToolTipText = AppendRowToolTip(row, UiText.F(
+                        "部品コード 为空 → 部品名「{0}」在部材 mapping 表（{1}）里是 {2} → 需要时请手工输入",
+                        partName, BuhinBuzaiMappingRepository.TableName, mappedCode));
+
+                    return;
+                }
+
+                // 自动填值不算「用户改动」（不要因为填值再触发一次本方法 / 脏标记）
+                bool mappedPrevious = _suppressGridEvents;
+
+                _suppressGridEvents = true;
+
+                try
+                {
+                    cell.Value = mappedCode;
+                }
+                finally
+                {
+                    _suppressGridEvents = mappedPrevious;
+                }
+
+                cell.ToolTipText = AppendRowToolTip(row, UiText.F(
+                    "部品コード 为空 → 按部品名「{0}」从部材 mapping 表（{1}）取得：{2}。请确认。",
+                    partName, BuhinBuzaiMappingRepository.TableName, mappedCode));
+
+                return;
+            }
+
+            if (mappedCodes.Count > 1)
+            {
+                // 同一个部品名 按不同的部材名 对应多个部品CD（材質 / 色 不同）→ 按表里的第 1 条填
+                // （顺序 = 读表顺序，服务器 / 本机都是 ORDER BY BuhinCd …，所以「第 1 条」稳定可复现），
+                // ToolTip 里列出全部候选，让人工确认后改成正确的那个
+                List<string> mappedList = new List<string>(mappedCodes);
+                string firstCode = mappedList[0];
+                string mappedCandidates = string.Join(" / ", mappedList.ToArray());
+
+                cell.Style.BackColor = PartCodeMappingBackColor;
+                cell.Style.ForeColor = PartCodeMappingForeColor;
+
+                if (!assignValue)
+                {
+                    // 用户正在手工改部品コード → 只告诉他 mapping 表 里是什么，不替他填
+                    cell.ToolTipText = AppendRowToolTip(row, UiText.F(
+                        "部品コード 为空 → 部品名「{0}」在部材 mapping 表（{1}）里有 {2} 个部品CD：{3}（第 1 个是 {4}）→ 需要时请手工输入",
+                        partName, BuhinBuzaiMappingRepository.TableName, mappedList.Count,
+                        mappedCandidates, firstCode));
+
+                    return;
+                }
+
+                bool multiplePrevious = _suppressGridEvents;
+
+                _suppressGridEvents = true;
+
+                try
+                {
+                    cell.Value = firstCode;
+                }
+                finally
+                {
+                    _suppressGridEvents = multiplePrevious;
+                }
+
+                cell.ToolTipText = AppendRowToolTip(row, UiText.F(
+                    "部品コード 为空 → 部品名「{0}」在部材 mapping 表（{1}）里有 {2} 个部品CD：{3} → 已填入第 1 个：{4}，请确认",
+                    partName, BuhinBuzaiMappingRepository.TableName, mappedList.Count,
+                    mappedCandidates, firstCode));
+
+                return;
+            }
+
+            // ② 部材 mapping 表 里没有这个部品名 → 退回「部品マスタ（CSV）推定」
             IList<CmdPartMasterEntry> candidates = GetPartMasterIndex().FindByPartName(partName);
 
             if (candidates.Count == 1)
@@ -2547,6 +2692,36 @@ namespace MSIFAITOOLS
             cell.ToolTipText = AppendRowToolTip(row, UiText.F(
                 "部品マスタ（{0}）里没有「{1}」→ 请手工输入部品コード",
                 CmdPartCodeNormalizer.FileName, partName));
+        }
+
+        /// <summary>
+        /// 按「部品名」从部材 mapping 表（<c>DL_BuhinBuzaiMapping</c>）取部品CD 一览（<b>只查内存</b>）。
+        /// <para>
+        /// 表在画面打开（<see cref="OnLoad"/>）时已经由 <see cref="BuhinBuzaiMappingCatalog.EnsurePreloaded"/>
+        /// 整表读进内存 → 这里只是内存查找；图番切换比 <c>OnLoad</c> 还早时补读一次（短超时），
+        /// 读不到只是没有候选（原因记在 <see cref="BuhinBuzaiMappingCatalog.LastError"/>），不弹提示、不抛异常。
+        /// </para>
+        /// </summary>
+        /// <param name="partName">画面上的「部品名」。</param>
+        /// <returns>部品CD（已去重、不含空串）；没有时为空列表。</returns>
+        private static IList<string> GetMappedPartCodes(string partName)
+        {
+            if (string.IsNullOrWhiteSpace(partName))
+            {
+                return new List<string>();
+            }
+
+            try
+            {
+                BuhinBuzaiMappingCatalog.EnsurePreloaded();
+
+                return BuhinBuzaiMappingCatalog.GetBuhinCdsByBuhinName(partName);
+            }
+            catch (Exception)
+            {
+                // 读不到 mapping 表 只是不能自动补部品コード（退回部品マスタ 推定），不去打扰用户
+                return new List<string>();
+            }
         }
 
         /// <summary>
@@ -3200,8 +3375,8 @@ namespace MSIFAITOOLS
                 ApplyRowStyle(row);
             }
 
-            // 部品名 改了 → 按部品名 从部品マスタ 重新推定部品コード（粉红色 = 推定值）；
-            // 部品コード 改了 → 只刷新粉红色标记（手工清空时不要把值自动填回去）
+            // 部品名 改了 → 重新按部品名 补部品コード（先部材 mapping 表 = 红底，其次部品マスタ = 粉红）；
+            // 部品コード 改了 → 只刷新底色标记（手工清空时不要把值自动填回去）
             if (columnName == "colPartName")
             {
                 ApplyPartCodeGuess(row, true);

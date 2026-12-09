@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSIF AI TOOLS 应用软件架构图（简版）</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:24px 18px 40px;background:#eef2f7;color:#1b2430;
+ font:14px/1.6 "Microsoft YaHei","Meiryo","Yu Gothic",-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;background:#fff;border:1px solid #dbe3ec;border-radius:12px;
+ padding:22px 24px 26px;box-shadow:0 2px 14px rgba(16,24,40,.08)}
+h1{margin:0 0 3px;font-size:20px}
+.sub{margin:0 0 12px;font-size:12.5px;color:#5a6b7f}
+.sub a{color:#2563eb;text-decoration:none}
+.sub a:hover{text-decoration:underline}
+code{background:#f1f5fb;border:1px solid #e3eaf4;border-radius:3px;padding:0 3px;
+ font:0.95em Consolas,"Courier New",monospace}
+/* 技术栈胶囊 */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 18px}
+.chip{border:1px solid #dbe3ec;border-radius:99px;padding:2px 9px;font-size:11.3px;color:#5a6b7f;
+ background:#f8fbff}
+.chip b{color:#334c66}
+/* 层 */
+.layers{display:flex;flex-direction:column}
+.row{display:grid;grid-template-columns:136px 1fr;gap:12px;align-items:stretch}
+.lab{background:var(--c);border-radius:9px;padding:8px 10px;color:#fff;display:flex;
+ flex-direction:column;justify-content:center;line-height:1.35}
+.lab b{font-size:12.6px}
+.lab small{font-size:10.8px;opacity:.85}
+.mods{display:flex;flex-wrap:wrap;gap:6px;align-content:center;
+ border:1px solid #e3eaf4;border-left:3px solid var(--c);border-radius:9px;padding:9px 10px;background:#fcfdff}
+.m{border:1px solid #dbe3ec;border-radius:6px;padding:3px 7px;font-size:11.2px;color:#334c66;
+ background:#fff;line-height:1.45}
+.m i{font-style:normal;color:#8595a8;font-size:10.2px;margin-right:3px}
+.m.hi{border-color:#c9b6f5;background:#faf7ff}
+.down{height:12px;position:relative}
+.down::before{content:"";position:absolute;left:67px;top:1px;bottom:1px;border-left:2px dotted #c3d0e0}
+/* 外部条 */
+.ext{border:2px dashed #c8d5e4;border-radius:9px;padding:9px 10px;background:#fafcff;
+ display:flex;flex-wrap:wrap;gap:6px;align-content:center}
+.ext .m{background:#fff;border-style:dashed}
+/* 底部规则 */
+.hr{height:1px;background:#e7edf5;margin:18px 0 14px}
+.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.rule{border:1px solid #dbe3ec;border-top:3px solid var(--c,#2563eb);border-radius:8px;
+ padding:8px 11px;font-size:11.5px;color:#5a6b7f;line-height:1.55}
+.rule b{display:block;color:#1b2430;font-size:12.3px;margin-bottom:2px}
+@media (max-width:820px){
+ .row{grid-template-columns:1fr}
+ .lab{flex-direction:row;align-items:baseline;gap:8px}
+ .down::before{display:none}
+ .rules{grid-template-columns:1fr}
+}
+@media print{
+ @page{size:A4 landscape;margin:8mm}
+ body{background:#fff;padding:0;font-size:10.5px}
+ .wrap{border:0;box-shadow:none;padding:0;max-width:none;border-radius:0}
+ .row,.mods,.rule,.ext{break-inside:avoid}
+ .down{height:8px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MSIF AI TOOLS 应用软件架构</h1>
+  <p class="sub">单进程 WinForms 桌面程序：入口 → 画面 → 编排 → 规则 → 仓储 → 基础设施，依赖单向向下 ｜ 相关：<a href="系统整体架构图.html">系统整体架构图</a> · <a href="基础设施架构图.html">基础设施架构图</a> · <a href="アーキテクチャ図.html">详细版</a></p>
+
+  <div class="chips">
+    <span class="chip"><b>平台</b> .NET Framework 4.8 / WinForms</span>
+    <span class="chip"><b>位数</b> x64 固定（pdfium・OpenCvSharp 只有 x64）</span>
+    <span class="chip"><b>数据访问</b> 手写 SQL：<code>System.Data.SQLite</code> + <code>System.Data.SqlClient</code></span>
+    <span class="chip"><b>无</b> DI 容器 / ORM / 异步框架 / 日志框架</span>
+    <span class="chip"><b>进程</b> 1 个主进程 + 2 个子进程（<code>CadPartSplitter</code>・<code>claude</code>）</span>
+    <span class="chip"><b>工程</b> 旧式 csproj，文件需手工登记</span>
+  </div>
+
+  <div class="layers">
+    <div class="row" style="--c:#0ea5e9">
+      <div class="lab"><b>① 入口</b><small>Program.Main</small></div>
+      <div class="mods">
+        <span class="m">语言 / <code>UiLocalization</code></span>
+        <span class="m">部材部品 DB 自检（SQLite）</span>
+        <span class="m">部材名置换表预读</span>
+        <span class="m">pdfium 自检</span>
+        <span class="m">异常兜底提示</span>
+        <span class="m"><code>Application.Run(new Form1())</code></span>
+      </div>
+    </div>
+    <div class="down"></div>
+
+    <div class="row" style="--c:#3b82f6">
+      <div class="lab"><b>② 画面</b><small>WinForms 窗体</small></div>
+      <div class="mods">
+        <span class="m"><code>Form1</code> 主画面：选文件夹・4 个按钮・分类一览・运行日志・语言切换</span>
+        <span class="m"><code>PdfPreviewForm</code>（+ Help）非模态复用</span>
+        <span class="m"><code>PartBasicInfoForm</code> 部品信息：编辑・补值・R/L 拆条・保存・导出</span>
+        <span class="m"><code>MemberNamePickerForm</code>・<code>PartNameCandidatePopup</code></span>
+        <span class="m"><code>AiSettingsForm</code>・<code>MemberMappingDbSettingsForm</code>・<code>MemberNameReplacementForm</code></span>
+        <span class="m"><code>WindowLayoutHelper</code> 窗口位置记忆</span>
+      </div>
+    </div>
+    <div class="down"></div>
+
+    <div class="row" style="--c:#8b5cf6">
+      <div class="lab"><b>③ 应用服务</b><small>编排（Services\）</small></div>
+      <div class="mods">
+        <span class="m"><code>PdfSplitService</code> 分解主体：逐页文字 / 表格 / 坐标 → <code>AiAppData\</code></span>
+        <span class="m"><code>CadPartSplitterRunner</code> 外部 exe 子进程封装</span>
+        <span class="m"><code>CmdPartAnalysisService</code> CMD 分析总编排：步骤顺序・逐步日志・失败继续</span>
+        <span class="m"><code>CmdAnalysisStep</code> / <code>Steps</code> / <code>StepKind</code> 步骤名与顺序唯一定义处</span>
+        <span class="m" style="opacity:.7"><code>PartAnalysisService</code> 旧 AI 分析（已停用，仅保留回退）</span>
+      </div>
+    </div>
+    <div class="down"></div>
+    <div class="row" style="--c:#db2777">
+      <div class="lab"><b>④ 规则层</b><small>一步一个类，可单独重跑</small></div>
+      <div class="mods">
+        <span class="m"><i>S0M</i><code>CmdTzJsonMaintainer</code> + <code>TzJsonMaintainPromptStore</code> 特注品.json 维护（AI）</span>
+        <span class="m"><i>S0C</i><code>CmdSpecialProductCsvExporter</code> / <code>Rule</code> / <code>AiAdvisor</code> 特注品.csv（AI 补足）</span>
+        <span class="m"><i>S1</i><code>CmdPartAnalyzer</code>・<code>PartCoordinateVerifier</code>・<code>XyCoordinateIndex</code></span>
+        <span class="m"><i>S2</i><code>CmdCalloutPartSplitter</code>・<code>PartsInfoIndex</code> 按圈号拆条</span>
+        <span class="m"><i>S3</i><code>CmdInstructionPartCollector</code> 要領図部品追加</span>
+        <span class="m"><i>S4</i><code>CmdTzPartCollector</code>・<code>CmdKindMatcher</code> 特注品追加</span>
+        <span class="m"><i>S5</i><code>CmdPartCodeNormalizer</code> 部品コード 正規化</span>
+        <span class="m"><i>S6</i><code>CmdUsageKindCollector</code> 使い分け 设定</span>
+        <span class="m"><i>共用</i><code>PdfClassifier</code>・<code>PdfTextSelection</code>・<code>PluTablePageLocator</code>・<code>JapaneseTextConverter</code>・<code>PartCodePairSplitter</code></span>
+        <span class="m"><i>AI</i><code>SpecialProductQuantityAdvisor</code> + <code>SpecialProductQuantityPromptStore</code>（现【AI 分析】）</span>
+      </div>
+    </div>
+    <div class="down"></div>
+    <div class="row" style="--c:#10b981">
+      <div class="lab"><b>⑤ 数据访问</b><small>Repository / Catalog / 模型</small></div>
+      <div class="mods">
+        <span class="m"><code>PartBasicInfo</code> 唯一 DTO，与 SQLite 表列一一对应</span>
+        <span class="m"><code>PartBasicInfoRepository</code> 工作库 <code>AiAppData\MSIF_Parts.db</code>：建表迁移・按図番整批替换・只改数量</span>
+        <span class="m"><code>MemberPartRepository</code> + <code>MemberPartCatalog(Loader)</code> 本机部材部品 + 内存索引</span>
+        <span class="m"><code>LocalBuhinBuzaiMappingRepository</code> 本机 mapping 缓存（断网可用）</span>
+        <span class="m"><code>BuhinBuzaiMappingRepository</code> + <code>Catalog</code> SQL Server <code>MSIF</code></span>
+        <span class="m"><code>MemberNameReplacementRepository</code> + <code>Catalog</code> SQL Server <code>genpin</code></span>
+        <span class="m"><code>MemberMappingDbSettings</code> 连接串解析（环境变量 → 画面 → App.config → 默认）</span>
+      </div>
+    </div>
+    <div class="down"></div>
+
+    <div class="row" style="--c:#f59e0b">
+      <div class="lab"><b>⑥ 基础设施</b><small>与具体技术打交道</small></div>
+      <div class="mods">
+        <span class="m"><i>PDF</i><code>PdfTextExtractor</code>・<code>PdfLayoutAnalyzer</code>・<code>PdfiumRuntime</code>・<code>PdfTextSelection</code></span>
+        <span class="m"><i>Excel</i><code>XlsxSheetReader</code>・<code>XlsxSheetWriter</code>・<code>ExcelSheetDumper</code>・<code>ExcelFileCatalog</code>・<code>ExcelLauncher</code></span>
+        <span class="m"><i>AI</i><code>AiApiOptions</code>・<code>AiSettingsStore</code>・<code>ChatCompletionClient</code>・<code>ClaudeCodeCliClient</code>・<code>AiPromptStore</code>・<code>AiPartResponseParser</code>・<code>AiTokenUsage</code></span>
+        <span class="m"><i>横切</i><code>UiText</code> / <code>UiText.Japanese</code> / <code>UiLocalization</code> 双语（中文原文即翻译键）</span>
+      </div>
+    </div>
+    <div class="down"></div>
+
+    <div class="row" style="--c:#64748b">
+      <div class="lab"><b>⑦ 外部</b><small>进程外 / 文件 / 网络</small></div>
+      <div class="ext">
+        <span class="m"><code>CadPartSplitter.exe</code>（零件分割子进程）</span>
+        <span class="m">图纸文件夹：PDF・xlsx・<code>classify\</code>・<code>AiAppData\</code></span>
+        <span class="m">SQLite ×2（工作库 / 本机主档）</span>
+        <span class="m">SQL Server ×2（<code>genpin</code> / <code>MSIF</code>）</span>
+        <span class="m">AI 提供方（HTTPS 或 <code>claude</code> CLI）</span>
+        <span class="m">本机 Excel / PDF 默认程序</span>
+      </div>
+    </div>
+  </div>
+  <div class="hr"></div>
+  <div class="rules">
+    <div class="rule" style="--c:#2563eb">
+      <b>依赖只向下，箭头不许回头</b>
+      画面只调编排层 Service；规则层不 <code>new</code> 窗体、不自己开连接（Repository 由上层构造传入）；数据层只认 <code>PartBasicInfo</code> 这类模型，不认识 <code>Cmd*</code>。所以 CMD 分析能脱离界面重跑。
+    </div>
+    <div class="rule" style="--c:#8b5cf6">
+      <b>步骤与顺序只有一处定义</b>
+      <code>Services\CmdAnalysisStep.cs</code> 的 <code>Kind</code> + 顺序是唯一定义处；界面上的分步按钮、运行日志、本文档都跟着它走。加一步 = 改这里 + 加一个规则类 + 在 <code>CmdPartAnalysisService</code> 里挂上。
+    </div>
+    <div class="rule" style="--c:#f59e0b">
+      <b>两件必须手工做的事</b>
+      新增 / 移动 <code>.cs</code> 要在 <code>MSIFAITOOLS.csproj</code> 加 <code>&lt;Compile Include&gt;</code>（旧式工程不自动包含）；平台保持 <b>x64</b>，改成 AnyCPU 会让 pdfium / OpenCvSharp 加载失败。
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -125,8 +125,8 @@ Form1（主窗口）
 #### 3.1.1 工具栏按文字量自适应（`InitializeToolbarLayout()` / `LayoutToolbar()`）
 
 **为什么要做**：设计器里的宽度是按中文最短的写法定的。切到日本語后按钮文字明显变长
-（适合宽度 → `幅に合わせる`、适合页面 → `ページ全体を表示`、实际大小 → `実際のサイズ`、
-外部程序打开 → `外部アプリで開く`），固定宽度会把文字**截断**；窗口被拖窄时
+（适合宽度 → `幅に合わせる`、适合页面 → `ページに合わせる`、实际大小 → `実際の画面`、
+外部程序打开 → `PDFのアプリが開く`），固定宽度会把文字**截断**；窗口被拖窄时
 「外部程序打开」「关闭」还会**压到左边的按钮上**（后添加的按钮在下层，文字看起来少了一截）。
 
 **做法**（`PdfPreviewForm.cs`，构造里 `UiLocalization.Attach(this)` 之后调用一次）：
@@ -185,7 +185,7 @@ Form1（主窗口）
 | 排版 | **自绘**（`_pnlContent.Paint` → `DrawContent()`）：左列操作名（10pt 粗体）+ 右列说明（9.5pt）自动换行、竖向居中，行高 = 两列较高者 + 上下 6px 留白（最小 30px），**隔行浅底**（`246,249,252`）让一行一行分得清；表头「操作 / 说明」灰字 + 细线；分组标题是 11pt 强调蓝粗体，**标题下面画一条整行细线**分隔条目 |
 | 滚动 | **不用** `AutoScroll`（`AutoScroll` 会先平移已画好的像素、`Paint` 里再按 `AutoScrollPosition` 偏移一次 = 偏移两次，滚过之后文字会互相倾轧）。改成右侧 `VScrollBar` + `_scrollOffset`：`UpdateContentMetrics()` 按当前宽度量内容总高（`TextRenderer.MeasureText` + `WordBreak`，与绘制同一套规则）、决定滚动条显示与范围，`SetScrollOffset()` 只改偏移并整块重绘。**偏移直接加在绘制坐标上**（`DrawContent(g, width, draw, scrollOffset)` 的 `y` 起点 = `ContentPadding - scrollOffset`），**绝不能用** `Graphics.TranslateTransform`：文字是 `TextRenderer`（GDI 的 `DrawText`）画的，**GDI 不认 GDI+ 的世界变换**，只有 `FillRectangle` / `DrawLine`（GDI+）会跟着平移 —— 用变换的话一拖滚动条就变成「行底色条 / 分隔线滚走了、文字留在原地」，整页错位糊成一片。内容区是 `BufferedPanel`（`OptimizedDoubleBuffer`，不闪）；滚轮在窗体层处理（`OnMouseWheel` → 推滚动条，每格 30px × 系统行数） |
 | 配色 | 与预览窗口同一套浅色扁平主题：白底、操作名 `45,62,80`、说明 `104,118,133`、分隔线 `226,232,240`、底部按钮条 `250,251,253`、【关闭】按钮白底 + 1px 浅灰蓝边框 |
-| 中日双语 | 每条说明在 `CreateSections()` 里成对写（中文一句、日本語一句），用 `UiText.P(中, 日)` 按当前语言取值 —— 只在本画面出现的文字，不再往 `UiText.Japanese.cs` 的对照表里加条目 |
+| 中日双语 | 每条说明**和操作名**都在 `CreateSections()` 里成对写（中文一份、日本語一份），用 `UiText.P(中, 日)` 按当前语言取值 —— 只在本画面出现的文字，不再往 `UiText.Japanese.cs` 的对照表里加条目。操作名与工具栏完全一致：中文模式 `↔ 适合宽度` / `✋ 拖动` / `右键菜单`，日本語模式 `↔ 幅に合わせる` / `✋ ドラッグ` / `右クリックメニュー`（以前只有中文，日本語模式下第一列全是中文） |
 | 不改状态 | 只读。模态期间预览窗口的滚轮过滤器因为 `ContainsFocus == false` 自动不处理滚轮，不会误滚后面的画布 |
 
 ---
@@ -575,4 +575,6 @@ _previewForm.FlashTextHighlight(页码 - 1, new[] { 部品図番, 部品コー�
 | 2026-12-08 | 【帮助】画面改版：①**修掉滚动后文字互相倾轧** —— 自绘内容区原来同时用了 WinForms `AutoScroll`（先把已画好的像素整体平移）和 `TranslateTransform(AutoScrollPosition)`（再偏移一次），滚动后新旧两批文字叠在一起；改成右侧 `VScrollBar` + `_scrollOffset` 手动滚动、整块重绘 + `BufferedPanel` 双缓冲（见 3.4「滚动」行）。②**说明更清楚** —— 顶部加引导语、分组标题改成 11pt 并在下面画整行细线、表格行隔行浅底 + 上下 6px 留白 + 竖向居中、字号加大（说明 9.5pt / 操作名 10pt）、左列加宽到 150，每条文案改写成「作用 + 替代方式」的短句，窗口默认 700 × 680 |
 | 2026-12-08 | 工具栏按钮改成 **PDF 阅读器写法（符号 + 文字）**，整体更省地方：①翻页 / 缩放**只放符号** —— `btnPrev` `◀`（90→**34** 宽）、`btnNext` `▶`（90→**34**）、`btnZoomOut` `🔍−`（70→**44**）、`btnZoomIn` `🔍+`（70→**44**）；②其余按钮一律**符号在前、文字在后** —— `↔ 适合宽度` / `▣ 适合页面` / `1:1 实际大小`（宽度 64→**96**）、`↗ 外部程序打开`、`× 关闭`（100→**76**）。设计器里的 X 一并重排（`ToolbarLeftBaseX` / `ToolbarLeftBaseWidths` / `ToolbarRightBaseWidths` 同步更新，左排 8 ~ 736、右排 832 / 948 / 1030，右端留白仍 26）。③符号按钮的字号加大到 10.5pt（箭头粗体，`ApplySymbolButtonFont()`），字号变更后 `InitializePreviewTheme()` 末尾再调一次 `LayoutToolbar()` 重算宽度。④**只有符号的按钮全部加了中日双语的悬停提示**（`InitializePan()` 里的 `UiLocalization.SetToolTip`，如 `◀ 上一页（← / PageUp）`），并在 `UiText.Japanese.cs` 里把对照键换成带符号的写法（`↔ 适合宽度` / `▣ 适合页面` / `1:1 实际大小` / `↗ 外部程序打开` / `× 关闭`），纯符号的按钮不需要翻译。⑤`PdfPreviewHelpForm` 的操作名同步改成新写法（`◀（上一页）` / `▶（下一页）` / `🔍−（缩小）` / `🔍+（放大）` …），帮助里查到的一行和画面上看到的完全一致 |
 | 2026-12-08 | 修复：**【帮助】窗口一拖滚动条整页错位 / 糊成一片** —— 自绘内容原来用 `e.Graphics.TranslateTransform(0, -_scrollOffset)` 表示滚动偏移，但文字是 `TextRenderer`（GDI `DrawText`）画的，**GDI 不认 GDI+ 的世界变换**，只有行底色条与分隔线（GDI+ 的 `FillRectangle` / `DrawLine`）跟着平移 → 文字留在原地。现在改成**把偏移量直接加进绘制坐标**：`DrawContent(graphics, width, draw, scrollOffset)` 新增 `scrollOffset` 参数、`y` 起点 = `ContentPadding - scrollOffset`，`PnlContent_Paint` 直接传 `_scrollOffset`（不再设变换），返回值再 `+ scrollOffset`，保证「内容总高」与当前滚动位置无关（见 3.4「滚动」行） |
+| 2026-12-08 | 修复：**【帮助】窗口在日本語模式下第一列（操作名）显示中文** —— 以前 `HelpItem` 只存一个 `Name`（写死中文），日本語模式下工具栏是「↔ 幅に合わせる」而帮助里写「↔ 适合宽度」，对不上画面。现在 `HelpItem(nameChinese, nameJapanese, chinese, japanese)` 四个参数、`Name` 也用 `UiText.P(中, 日)` 取值（与创建画面时同一套），26 条操作名全部补上日文写法（`↔ 幅に合わせる` / `▣ ページに合わせる` / `1:1 実際の画面` / `✋ ドラッグ` / `↗ PDFのアプリが開く` / `× 閉じる` / `? ヘルプ` / `右クリックメニュー` / `中ボタンでドラッグ` / `ウィンドウの枠をドラッグ` …，与 `UiText.Japanese.cs` 里工具栏按钮的译法一致），纯符号 / 快捷键两种语言相同 |
+
 

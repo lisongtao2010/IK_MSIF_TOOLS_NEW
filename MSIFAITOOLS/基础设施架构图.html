@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSIF AI TOOLS 基础设施 / 云架构图（简版）</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:24px 18px 40px;background:#eef2f7;color:#1b2430;
+ font:14px/1.6 "Microsoft YaHei","Meiryo","Yu Gothic",-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;background:#fff;border:1px solid #dbe3ec;border-radius:12px;
+ padding:22px 24px 26px;box-shadow:0 2px 14px rgba(16,24,40,.08)}
+h1{margin:0 0 3px;font-size:20px}
+.sub{margin:0 0 18px;font-size:12.5px;color:#5a6b7f}
+.sub a{color:#2563eb;text-decoration:none}
+.sub a:hover{text-decoration:underline}
+code{background:#f1f5fb;border:1px solid #e3eaf4;border-radius:3px;padding:0 3px;
+ font:0.95em Consolas,"Courier New",monospace}
+.stack{display:grid;grid-template-columns:1.1fr 1fr .95fr;gap:14px}
+/* 客户端大卡 */
+.pc{grid-column:1/-1;border:2px solid #2563eb;border-radius:12px;background:#f7faff;padding:11px 14px 13px}
+.pc .hd{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.pc .hd b{font-size:13.6px}
+.pc .hd small{color:#5a6b7f;font-size:11.5px}
+.pc .hd small b{font-size:11.5px;color:#1b2430}
+.pc .items{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.it{border:1px solid #d5e3f7;border-radius:8px;padding:7px 9px;background:#fff;font-size:11.4px;
+ color:#5a6b7f;line-height:1.5}
+.it b{display:block;font-size:12.2px;color:#1b2430;margin-bottom:2px}
+/* 连线行 */
+.links{grid-column:1/-1;display:grid;grid-template-columns:1.1fr 1fr .95fr;gap:14px;margin:-2px 0}
+.link{text-align:center;font-size:11.4px;color:#5a6b7f;line-height:1.35}
+.link .ar{display:block;font-size:15px;color:#94a8c0;line-height:1}
+.link b{color:#334c66}
+/* 三个目标卡 */
+.box{border:1px solid #dbe3ec;border-left:5px solid var(--c);border-radius:10px;
+ padding:10px 12px;background:#fff}
+.box h3{margin:0 0 6px;font-size:13px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.box h3 small{color:#8595a8;font-size:11px;font-weight:400}
+.box ul{margin:0;padding-left:15px;font-size:11.5px;color:#5a6b7f;line-height:1.65}
+.box li{margin:1px 0}
+.box .who{margin-top:7px;padding-top:6px;border-top:1px dashed #e3eaf4;font-size:11.2px;color:#8595a8}
+/* 底部 */
+.foot{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.fcard{border:1px solid #dbe3ec;border-top:3px solid var(--c,#0ea5e9);border-radius:9px;
+ padding:9px 12px;font-size:11.6px;color:#5a6b7f;line-height:1.55}
+.fcard b{display:block;color:#1b2430;font-size:12.3px;margin-bottom:2px}
+@media (max-width:900px){
+ .stack,.links,.foot{grid-template-columns:1fr}
+ .pc .items{grid-template-columns:1fr 1fr}
+ .links{margin:0}
+ .link .ar{display:none}
+ .link{text-align:left}
+}
+@media print{
+ @page{size:A4 landscape;margin:8mm}
+ body{background:#fff;padding:0;font-size:10.5px}
+ .wrap{border:0;box-shadow:none;padding:0;max-width:none;border-radius:0}
+ .box,.it,.fcard{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MSIF AI TOOLS 基础设施 / 云架构</h1>
+  <p class="sub">桌面客户端 + 内网共享盘 + 内网 SQL Server + 外部 AI API ｜ 无服务器部署、无常驻服务、无中间件 ｜ 相关：<a href="系统整体架构图.html">系统整体架构图</a> · <a href="应用软件架构图.html">应用软件架构图</a> · <a href="アーキテクチャ図.html">详细版</a></p>
+
+  <div class="stack">
+    <div class="pc">
+      <div class="hd"><b>① 作业 PC（客户端）</b><small>Windows 10 1903+ / x64 / .NET Framework 4.8；装在<b>可写目录</b>（如 <code>D:\Tools\</code>），不要放 <code>C:\Program Files</code></small></div>
+      <div class="items">
+        <div class="it"><b>MSIFAITOOLS.exe</b>WinForms 主程序（≈40 MB，Authenticode 签名）</div>
+        <div class="it"><b>CadPartSplitter\</b>子进程 exe + <code>dll\x64</code>（OpenCV / pdfium），缺了则跳过零件分割</div>
+        <div class="it"><b>x64\Pdfium.dll</b>PDF 预览 / 渲染（P/Invoke），缺失只是预览不可用</div>
+        <div class="it"><b>本机 SQLite 主档</b><code>D:\MSIFDB\MSIF_MemberParts.db</code>（部材部品 + 本机 mapping 缓存）</div>
+        <div class="it"><b>%APPDATA%\MSIFAITOOLS\</b><code>mapping-db-settings.json</code>（密码 DPAPI）<code>ai-settings.json</code> <code>ui-language.json</code></div>
+      </div>
+    </div>
+
+    <div class="links">
+      <div class="link"><span class="ar">↓</span><b>文件读写</b><br>SMB / UNC（也可本机磁盘）</div>
+      <div class="link"><span class="ar">↓</span><b>TDS 1433</b><br>SQL 认证（密码 DPAPI 保存）</div>
+      <div class="link"><span class="ar">↓</span><b>HTTPS 443</b><br>Bearer 密钥 / 或本机 CLI 登录态</div>
+    </div>
+    <div class="box" style="--c:#b45309">
+      <h3>② 图纸文件夹<small>共享盘 / NAS / 本机磁盘皆可</small></h3>
+      <ul>
+        <li><code>*.pdf</code> 第一层图纸；特注品 <code>*.xlsx</code>（文件名第 5 位 <code>Z</code>）</li>
+        <li><code>AiAppData\&lt;図番&gt;\</code>：分解中间文本 <code>xy.txt</code> / <code>plu_*.txt</code> / <code>parts_info.json</code></li>
+        <li><code>AiAppData\MSIF_Parts.db</code>：<b>SQLite 工作库，一个图纸文件夹一份</b>（分析结果唯一落地处）</li>
+        <li><code>classify\PdfInfoList.txt</code>、<code>特注品.json</code>、<code>部品マスタ\Tbl_部品マスタ.csv</code>、<code>hiroidashiData\*.xlsx</code></li>
+      </ul>
+      <div class="who">所有步骤都读写这里；工作库删掉重跑即可重建，不备份</div>
+    </div>
+
+    <div class="box" style="--c:#10b981">
+      <h3>③ 内网 SQL Server ×2<small>全公司共享主档</small></h3>
+      <ul>
+        <li>① <code>10.103.126.208:1433</code> / DB <code>genpin</code>（<code>connJP1</code>）<br><code>T_M_MergeName</code> 置换表、<code>T_M_PartsMaster</code>（S6 使い分け）</li>
+        <li>② <code>10.103.126.209:1433</code> / DB <code>MSIF</code>（<code>connJP2</code>）<br><code>DL_BuhinBuzaiMapping</code>（部材↔部品）</li>
+        <li>连接信息优先级：环境变量 <code>MSIF_MAPPING_DB_*</code> → 【接続① / ②】画面 → <code>exe.config</code> → 内置默认</li>
+      </ul>
+      <div class="who">连不上：置换表 / 使い分け降级，mapping 改读本机同名表，<b>分析照常跑完</b></div>
+    </div>
+
+    <div class="box" style="--c:#8b5cf6">
+      <h3>④ 云端 AI（外网）<small>可选，也可走本机 CLI</small></h3>
+      <ul>
+        <li><code>POST {AiBaseUrl}/chat/completions</code><br>默认 <code>https://api-ap-southeast-1.modelarts-maas.com/v2</code>，模型 <code>deepseek-v4.1-flash</code></li>
+        <li>认证：<code>Authorization: Bearer</code> 密钥（exe.config / 环境变量 <code>MSIF_AI_API_KEY</code> / 【AI 设置】）</li>
+        <li>超时 180 秒，重试 3 次（超时 / 网络 / 429 / 5xx，间隔 2s、4s）</li>
+        <li>替代：本机 <code>claude -p</code> 子进程（用本机登录态，工作目录 <code>%TEMP%\MSIFAITOOLS\claude-cli</code>）</li>
+      </ul>
+      <div class="who">只有 <code>S0M</code>、<code>S0C</code> 的 AI 补足、【AI 分析】会用到；不通就跳过该步</div>
+    </div>
+  </div>
+  <div class="foot">
+    <div class="fcard" style="--c:#0ea5e9">
+      <b>部署与交付（没有服务器要装）</b>
+      <code>Tools\Publish-Signed.ps1</code> → <code>artifacts\publish\MSIFAITOOLS_&lt;版本&gt;_&lt;时间&gt;</code>（剔除 pdb、按 <code>-SecretMode</code> 脱敏 <code>AiApiKey</code> 与 SQL 密码、Authenticode 签名）→ 内网共享 / U 盘分发 → 客户机解压到可写目录即可运行。前置：x64 + .NET Framework 4.8。
+    </div>
+    <div class="fcard" style="--c:#f59e0b">
+      <b>断网、缺件时的表现（核心链路可离线）</b>
+      PDF → SQLite → Excel 全在本机与图纸文件夹之间完成：SQL 不通只降级置换 / 使い分け；AI 不通只跳过 S0M / S0C /【AI 分析】；缺 <code>CadPartSplitter.exe</code> 跳过零件分割；缺 <code>Pdfium.dll</code> 只是预览不可用。
+    </div>
+  </div>
+</div>
+</body>
+</html>

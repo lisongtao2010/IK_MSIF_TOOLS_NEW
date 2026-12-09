@@ -19,9 +19,10 @@ namespace MSIFAITOOLS
     /// 配色沿用预览窗口的浅色扁平主题（白底 / 深蓝灰字 / 浅灰分隔线），见 <c>PdfPreviewForm.Style.cs</c>。
     /// </para>
     /// <para>
-    /// 说明文字成对写在 <see cref="CreateSections"/> 里（中文一句、日语一句，只在本画面出现），
+    /// 说明文字和操作名都成对写在 <see cref="CreateSections"/> 里（中文一份、日本語一份，只在本画面出现），
     /// 所以直接用 <see cref="UiText.P"/> 取当前语言，不再往 <c>UiText.Japanese.cs</c> 的对照表里加条目。
-    /// 操作名（按钮文字 / 快捷键）保持与画面上完全相同的写法，不做翻译。
+    /// 操作名（按钮文字 / 快捷键）跟画面上完全一致，但**跟着界面语言变**：中文模式用工具栏的中文写法，日本語模式用工具栏的日文写法
+    /// （例：中文「↔ 适合宽度」/ 日本語「↔ 幅に合わせる」），用户能照着一行一行对上画面。
     /// </para>
     /// </summary>
     internal sealed class PdfPreviewHelpForm : Form
@@ -168,8 +169,8 @@ namespace MSIFAITOOLS
         private static readonly HelpSection[] Sections = CreateSections();
 
         /// <summary>
-        /// 说明表的全部内容：<b>操作名 + 一句中文 + 一句日本語</b>。
-        /// 操作名照抄工具栏按钮 / 快捷键的写法，用户能直接照着自己找。
+        /// 说明表的全部内容：<b>操作名（中文 / 日本語）+ 一句中文 + 一句日本語</b>。
+        /// 操作名照抄工具栏按钮 / 快捷键的写法（中文模式写中文、日本語模式写日文），用户能直接照着自己找。
         /// </summary>
         private static HelpSection[] CreateSections()
         {
@@ -179,43 +180,43 @@ namespace MSIFAITOOLS
                     "工具栏按钮（从左到右）", "ツールバーのボタン（左から順に）",
                     new HelpItem[]
                     {
-                        new HelpItem("◀（上一页）",
+                        new HelpItem("◀（上一页）", "◀（前のページ）",
                             "往前翻一页。已经在第 1 页时停住。键盘 ← / PageUp 同效。",
                             "前のページに戻ります。1 ページ目では止まります。キーボードの ← / PageUp でも同じです。"),
-                        new HelpItem("▶（下一页）",
+                        new HelpItem("▶（下一页）", "▶（次のページ）",
                             "往后翻一页。已经在最后一页时停住。键盘 → / PageDown 同效。",
                             "次のページに進みます。最後のページでは止まります。キーボードの → / PageDown でも同じです。"),
-                        new HelpItem("页码 1 / 1",
+                        new HelpItem("页码 1 / 1", "ページ 1 / 1",
                             "左边是当前页，右边是总页数。只做显示，不能输入页码。",
                             "左が現在のページ、右が総ページ数です。表示のみで、ページ番号は入力できません。"),
-                        new HelpItem("🔍−（缩小）",
+                        new HelpItem("🔍−（缩小）", "🔍−（縮小）",
                             "画面缩小一档（每档 ÷1.25）。键盘 - 同效。",
                             "表示を 1 段階縮小します（1 段階 = ÷1.25）。キーボードの - でも同じです。"),
-                        new HelpItem("🔍+（放大）",
+                        new HelpItem("🔍+（放大）", "🔍+（拡大）",
                             "画面放大一档（每档 ×1.25）。键盘 + 同效。",
                             "表示を 1 段階拡大します（1 段階 = ×1.25）。キーボードの + でも同じです。"),
-                        new HelpItem("缩放百分比 133%",
+                        new HelpItem("缩放百分比 133%", "ズーム 133%",
                             "现在的显示比例。100% = 图纸的原始大小（96 DPI 显示）。",
                             "現在の表示倍率です。100% = 図面本来の大きさ（96 DPI 表示）。"),
-                        new HelpItem("↔ 适合宽度",
+                        new HelpItem("↔ 适合宽度", "↔ 幅に合わせる",
                             "页面宽度正好铺满窗口，左右不用滚动。",
                             "ページの幅がウィンドウ幅にぴったり合うように表示します（左右のスクロール不要）。"),
-                        new HelpItem("▣ 适合页面",
+                        new HelpItem("▣ 适合页面", "▣ ページに合わせる",
                             "整页都放进窗口（页面很大时会显示得比较小）。",
                             "ページ全体がウィンドウに収まるように表示します（大きいページは小さく表示されます）。"),
-                        new HelpItem("1:1 实际大小",
+                        new HelpItem("1:1 实际大小", "1:1 実際の画面",
                             "回到 100%（1 个 PDF 点 = 1.333 像素）。",
                             "100%（1 PDF ポイント = 1.333 ピクセル）に戻します。"),
-                        new HelpItem("✋ 拖动",
+                        new HelpItem("✋ 拖动", "✋ ドラッグ",
                             "开关按钮。开启后按住左键拖动画纸（这期间不选字），按钮变蓝；再点一次恢复选字。",
                             "切り替えボタン。オンにすると左ボタンのドラッグで紙面を動かせます（この間は文字選択をしません）。オンの間はボタンが青くなり、もう一度押すと選択に戻ります。"),
-                        new HelpItem("↗ 外部程序打开",
+                        new HelpItem("↗ 外部程序打开", "↗ PDFのアプリが開く",
                             "用电脑上关联 PDF 的程序（如 Adobe Reader）打开当前文件，方便打印、加批注。",
                             "この PDF を、パソコンで PDF に関連付けられたプログラム（Adobe Reader など）で開きます（印刷・注記用）。"),
-                        new HelpItem("× 关闭",
+                        new HelpItem("× 关闭", "× 閉じる",
                             "只关这个预览窗口，主窗口不受影响。",
                             "このプレビュー画面だけを閉じます（メイン画面は閉じません）。"),
-                        new HelpItem("? 帮助",
+                        new HelpItem("? 帮助", "? ヘルプ",
                             "打开这个说明窗口（就是现在显示的画面）。",
                             "この説明画面を開きます（いま表示している画面です）。")
                     }),
@@ -223,43 +224,43 @@ namespace MSIFAITOOLS
                     "画面操作（鼠标 / 键盘）", "画面の操作（マウス / キーボード）",
                     new HelpItem[]
                     {
-                        new HelpItem("Ctrl + 滚轮",
+                        new HelpItem("Ctrl + 滚轮", "Ctrl + ホイール",
                             "放大 / 缩小。光标指着的位置保持不动。",
                             "拡大 / 縮小します。カーソルがある位置は動きません。"),
-                        new HelpItem("滚轮",
+                        new HelpItem("滚轮", "ホイール",
                             "画面上下滚动。",
                             "画面を上下にスクロールします。"),
-                        new HelpItem("Shift + 滚轮",
+                        new HelpItem("Shift + 滚轮", "Shift + ホイール",
                             "画面左右滚动。",
                             "画面を左右にスクロールします。"),
-                        new HelpItem("按住中键拖动",
+                        new HelpItem("按住中键拖动", "中ボタンでドラッグ",
                             "临时移动画面。任何模式都能用，不必先开「✋ 拖动」。",
                             "一時的に画面を移動します。どのモードでも使えます（先に「✋ ドラッグ」をオンにする必要はありません）。"),
-                        new HelpItem("左键拖拽",
+                        new HelpItem("左键拖拽", "左ボタンでドラッグ",
                             "选中文字（蓝底高亮）。选好后按 Ctrl+C 复制。",
                             "文字を選択します（青いハイライト）。選択後に Ctrl+C でコピーできます。"),
-                        new HelpItem("双击 / 三击",
+                        new HelpItem("双击 / 三击", "ダブル / トリプルクリック",
                             "双击选一个词，三击选一整行。",
                             "ダブルクリックで 1 単語、トリプルクリックで 1 行を選択します。"),
-                        new HelpItem("Ctrl + A",
+                        new HelpItem("Ctrl + A", "Ctrl + A",
                             "选中本页的全部文字。",
                             "このページの文字をすべて選択します。"),
-                        new HelpItem("Ctrl + C",
+                        new HelpItem("Ctrl + C", "Ctrl + C",
                             "把选中的文字复制到剪贴板。",
                             "選択した文字をクリップボードにコピーします。"),
-                        new HelpItem("右键菜单",
+                        new HelpItem("右键菜单", "右クリックメニュー",
                             "复制选中文字 / 全选本页文字 / 清除选择。",
                             "選択した文字をコピー / このページの文字を全選択 / 選択を解除。"),
-                        new HelpItem("← → PageUp PageDown",
+                        new HelpItem("← → PageUp PageDown", "← → PageUp PageDown",
                             "上一页 / 下一页。",
                             "前のページ / 次のページ。"),
-                        new HelpItem("+ -",
+                        new HelpItem("+ -", "+ -",
                             "放大 / 缩小一档。",
                             "1 段階の拡大 / 縮小。"),
-                        new HelpItem("Esc",
+                        new HelpItem("Esc", "Esc",
                             "有选中的文字时先清除选择；没有选择时关闭窗口。",
                             "文字を選択中なら選択を解除し、選択がなければ画面を閉じます。"),
-                        new HelpItem("拖动窗口边框",
+                        new HelpItem("拖动窗口边框", "ウィンドウの枠をドラッグ",
                             "改变窗口大小。「适合宽度」「适合页面」会自动重新算缩放（固定倍数时不变）。",
                             "ウィンドウの大きさを変えます。「幅に合わせる」「ページ全体」では自動で再計算します（固定倍率では変わりません）。")
                     })
@@ -731,21 +732,31 @@ namespace MSIFAITOOLS
             }
         }
 
-        /// <summary>说明表里的一行：操作名 + 中文一句 + 日本語一句。</summary>
+        /// <summary>说明表里的一行：操作名（中 / 日）+ 一句中文 + 一句日本語（都用 <see cref="UiText.P"/> 按当前语言取值）。</summary>
         private sealed class HelpItem
         {
+            private readonly string _nameChinese;
+            private readonly string _nameJapanese;
             private readonly string _chinese;
             private readonly string _japanese;
 
-            public HelpItem(string name, string chinese, string japanese)
+            public HelpItem(string nameChinese, string nameJapanese, string chinese, string japanese)
             {
-                Name = name ?? string.Empty;
+                _nameChinese = nameChinese ?? string.Empty;
+                _nameJapanese = nameJapanese ?? string.Empty;
                 _chinese = chinese ?? string.Empty;
                 _japanese = japanese ?? string.Empty;
             }
 
-            /// <summary>操作名（照抄画面上的按钮文字 / 快捷键写法，不做翻译）。</summary>
-            public string Name { get; private set; }
+            /// <summary>
+            /// 操作名：照抄画面上按钮 / 快捷键的写法，但**跟着界面语言变** ——
+            /// 日本語模式下工具栏按钮显示「↔ 幅に合わせる」，这里也写「↔ 幅に合わせる」，
+            /// 用户才能照着一行一行对上画面（以前只有中文，日文模式下第一列全是中文）。
+            /// </summary>
+            public string Name
+            {
+                get { return UiText.P(_nameChinese, _nameJapanese); }
+            }
 
             /// <summary>作用说明（按当前界面语言返回中文或日本語）。</summary>
             public string Description

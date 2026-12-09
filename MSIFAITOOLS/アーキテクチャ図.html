@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSIF AI TOOLS アーキテクチャ図（架构图）</title>
+<style>
+:root{
+  --bg:#f4f6fa; --card:#fff; --ink:#1b2430; --ink2:#5a6b7f; --ink3:#8595a8;
+  --line:#dbe3ec; --accent:#2563eb; --accent-soft:#e8efff;
+  --l1:#0ea5e9; --l2:#3b82f6; --l3:#8b5cf6; --l4:#db2777; --l5:#10b981; --l6:#f59e0b; --l7:#64748b;
+  --radius:10px; --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.1);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font:14px/1.65 "Microsoft YaHei","Meiryo","Yu Gothic UI","Yu Gothic",-apple-system,"Segoe UI",sans-serif;
+  -webkit-text-size-adjust:100%;
+}
+code,.mono{font-family:Consolas,"Courier New",monospace;font-size:.92em}
+code{background:#f0f3f8;border:1px solid #e2e8f0;border-radius:4px;padding:.05em .35em;color:#1f3b64;white-space:nowrap}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* ---------- 页头 ---------- */
+header.hero{
+  background:linear-gradient(135deg,#101c33 0%,#1e3a6b 55%,#2563eb 100%);
+  color:#fff; padding:30px 24px 26px;
+}
+.hero-inner{max-width:1180px;margin:0 auto}
+.hero h1{margin:0 0 6px;font-size:26px;letter-spacing:.3px;font-weight:700}
+.hero h1 small{display:block;font-size:13px;font-weight:400;opacity:.8;margin-top:6px;letter-spacing:0}
+.hero .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.hero .chip{
+  background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.22);
+  border-radius:999px; padding:4px 12px; font-size:12.5px; backdrop-filter:blur(2px);
+}
+.hero .chip b{font-weight:600}
+
+/* ---------- 导航 ---------- */
+nav.toc{
+  position:sticky; top:0; z-index:20; background:rgba(255,255,255,.94);
+  border-bottom:1px solid var(--line); backdrop-filter:blur(6px);
+  box-shadow:0 1px 6px rgba(16,24,40,.05);
+}
+.toc-inner{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:10px;padding:8px 16px}
+.toc-links{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:thin}
+.toc-links a{
+  flex:0 0 auto; font-size:12.5px; color:var(--ink2); padding:5px 10px; border-radius:6px;
+  border:1px solid transparent; white-space:nowrap;
+}
+.toc-links a:hover{background:var(--accent-soft);color:var(--accent);border-color:#c9dbff;text-decoration:none}
+.search{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.search input{
+  width:190px; padding:6px 10px; border:1px solid var(--line); border-radius:8px;
+  font:inherit; font-size:12.5px; color:var(--ink); background:#fff;
+}
+.search input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.search .clear{
+  border:1px solid var(--line);background:#fff;border-radius:8px;cursor:pointer;
+  font:inherit;font-size:12px;color:var(--ink2);padding:6px 9px;
+}
+.search .clear:hover{background:#f5f7fb}
+/* ---------- 版心 / 章节 ---------- */
+main{max-width:1180px;margin:0 auto;padding:26px 16px 60px}
+section.card{
+  background:var(--card); border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:var(--shadow); margin:0 0 22px; overflow:hidden;
+  scroll-margin-top:64px;
+}
+section.card > h2{
+  margin:0; padding:14px 18px; font-size:16.5px; font-weight:700;
+  border-bottom:1px solid var(--line); background:linear-gradient(#fbfcfe,#f5f8fc);
+  display:flex; align-items:center; gap:10px;
+}
+section.card > h2 .no{
+  flex:0 0 auto; width:24px; height:24px; border-radius:50%;
+  background:var(--accent); color:#fff; font-size:12.5px; font-weight:700;
+  display:inline-flex; align-items:center; justify-content:center;
+}
+section.card > h2 .sub{font-size:12px;font-weight:400;color:var(--ink3);margin-left:auto}
+.pad{padding:18px}
+.pad > p:first-child{margin-top:0}
+.note{
+  background:#f8fafc;border-left:3px solid var(--accent);border-radius:0 6px 6px 0;
+  padding:10px 14px;margin:14px 0;font-size:12.8px;color:var(--ink2);
+}
+.note b{color:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.legend i{
+  display:inline-flex;align-items:center;gap:6px;font-style:normal;font-size:12px;color:var(--ink2);
+  background:#f7f9fc;border:1px solid var(--line);border-radius:999px;padding:3px 10px;
+}
+.legend i::before{content:"";width:9px;height:9px;border-radius:3px;background:currentColor}
+.tag{
+  display:inline-block;font-size:10.5px;line-height:1.5;padding:1px 7px;border-radius:999px;
+  border:1px solid currentColor;font-weight:600;letter-spacing:.2px;white-space:nowrap;vertical-align:1px;
+}
+.t-ai{color:#7c3aed}.t-db{color:#0d9488}.t-file{color:#b45309}.t-ext{color:#475569}.t-ui{color:#2563eb}.t-risk{color:#be123c}
+
+/* ---------- 分层图 ---------- */
+.layers{display:flex;flex-direction:column;gap:0}
+.layer{
+  display:flex;gap:14px;border:1px solid var(--line);border-left:5px solid var(--c);
+  border-radius:var(--radius);background:#fff;padding:12px 14px;box-shadow:var(--shadow);
+}
+.layer-id{
+  flex:0 0 78px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:4px;border-right:1px dashed var(--line);padding-right:12px;color:var(--c);
+}
+.layer-id b{font-size:20px;line-height:1;font-weight:800}
+.layer-id span{font-size:11.5px;color:var(--ink2);white-space:nowrap}
+.layer-body{flex:1;min-width:0}
+.layer-title{font-size:13.5px;font-weight:700;margin:0 0 8px;color:var(--ink)}
+.layer-title em{font-style:normal;font-weight:400;color:var(--ink3);font-size:12px;margin-left:6px}
+.grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(196px,1fr))}
+.n{
+  border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#fcfdff;
+  border-top:2px solid var(--c); min-width:0;
+}
+.n b{display:block;font-size:12.8px;font-weight:600;word-break:break-word}
+.n span{display:block;font-size:11.5px;color:var(--ink2);margin-top:2px;line-height:1.45}
+.arrow{
+  height:26px;display:flex;align-items:center;justify-content:center;color:var(--ink3);
+  font-size:11px;gap:8px;position:relative;
+}
+.arrow::before{
+  content:"";position:absolute;left:50%;top:2px;bottom:8px;width:1px;background:#c6d2e0;
+}
+.arrow::after{
+  content:"";position:absolute;left:50%;bottom:3px;transform:translateX(-50%);
+  border:5px solid transparent;border-top-color:#c6d2e0;
+}
+.arrow span{position:relative;background:var(--bg);padding:0 8px;z-index:1;font-size:11px}
+.dep-rule{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:16px}
+.dep-rule div{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:12.5px;color:var(--ink2)}
+.dep-rule div b{display:block;color:var(--ink);font-size:12.8px;margin-bottom:4px}
+
+/* ---------- 横向数据流 ---------- */
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:4px 0 10px}
+.fbox{
+  flex:1 1 150px;min-width:150px;border:1px solid var(--line);border-radius:9px;
+  background:#fcfdff;padding:10px 12px;box-shadow:var(--shadow);
+}
+.fbox .k{font-size:11px;color:var(--ink3);letter-spacing:.4px;text-transform:uppercase}
+.fbox b{display:block;font-size:13px;margin:3px 0 2px}
+.fbox span{font-size:11.5px;color:var(--ink2);line-height:1.45;display:block}
+.farw{
+  flex:0 0 34px;display:flex;align-items:center;justify-content:center;color:#9fb0c6;font-size:18px;
+}
+.fbox.file{border-top:3px solid #b45309}
+.fbox.db{border-top:3px solid #0d9488}
+.fbox.ai{border-top:3px solid #7c3aed}
+.fbox.ui{border-top:3px solid #2563eb}
+
+/* ---------- 步骤卡（CMD 分析） ---------- */
+.steps{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.step{
+  border:1px solid var(--line);border-radius:9px;background:#fff;padding:11px 13px;
+  box-shadow:var(--shadow);border-left:4px solid #8b5cf6;position:relative;
+}
+.step .step-top{display:flex;align-items:center;gap:8px;margin-bottom:5px;flex-wrap:wrap}
+.step .code{
+  font:700 11.5px/1 Consolas,monospace;background:#f3e8ff;color:#6d28d9;
+  border:1px solid #e9d5ff;border-radius:5px;padding:4px 7px;letter-spacing:.5px;
+}
+.step .nm{font-size:13px;font-weight:700}
+.step dl{margin:0;display:grid;grid-template-columns:52px 1fr;gap:2px 8px;font-size:12px}
+.step dt{color:var(--ink3);font-size:11.5px}
+.step dd{margin:0;color:var(--ink2);line-height:1.5}
+.step dd b{color:var(--ink)}
+.step.s0m,.step.s0c{border-left-color:#a855f7}
+.step.s1{border-left-color:#3b82f6}
+.step.s2{border-left-color:#0ea5e9}
+.step.s3{border-left-color:#14b8a6}
+.step.s4{border-left-color:#f59e0b}
+.step.s5{border-left-color:#f97316}
+.step.s6{border-left-color:#ef4444}
+.order-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 0;font-size:12.3px;color:var(--ink2)}
+.order-note b{color:var(--ink)}
+.pill{background:#fff1f2;border:1px solid #fecdd3;color:#be123c;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600}
+
+/* ---------- 表格 ---------- */
+.tw{overflow:auto;border:1px solid var(--line);border-radius:9px;margin:0 0 14px;max-height:none}
+table{border-collapse:collapse;width:100%;font-size:12.5px;background:#fff}
+th,td{padding:7px 10px;text-align:left;vertical-align:top;border-bottom:1px solid #eef2f7}
+th{
+  background:#f3f7fc;font-weight:700;font-size:12px;color:#334c66;white-space:nowrap;
+  position:sticky;top:0;z-index:1;border-bottom:1px solid var(--line);
+}
+tbody tr:nth-child(even) td{background:#fcfdff}
+tbody tr:hover td{background:#f4f8ff}
+td code{white-space:normal}
+.tbl-cap{font-size:12px;color:var(--ink3);margin:0 0 6px}
+
+/* ---------- 折叠块 ---------- */
+details{border:1px solid var(--line);border-radius:9px;margin:0 0 10px;background:#fff;overflow:hidden}
+details[open]{box-shadow:var(--shadow)}
+summary{
+  cursor:pointer;padding:10px 14px;font-size:13.2px;font-weight:600;list-style:none;
+  background:#f8fafc;display:flex;align-items:center;gap:8px;user-select:none;
+}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"▸";color:var(--ink3);font-size:12px;transition:transform .15s}
+details[open] summary::before{transform:rotate(90deg)}
+summary:hover{background:#f1f6fd}
+details .inner{padding:12px 14px 4px}
+details .inner > .tw:last-child{margin-bottom:12px}
+.details-tools{display:flex;gap:8px;margin:0 0 12px}
+.details-tools button{
+  font:inherit;font-size:12px;padding:5px 11px;border-radius:7px;cursor:pointer;
+  border:1px solid var(--line);background:#fff;color:var(--ink2);
+}
+.details-tools button:hover{background:var(--accent-soft);border-color:#c9dbff;color:var(--accent)}
+
+/* ---------- 约束卡 ---------- */
+.rules{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.rule{
+  border:1px solid var(--line);border-radius:9px;background:#fff;padding:11px 13px;
+  box-shadow:var(--shadow);font-size:12.5px;color:var(--ink2);
+}
+.rule b{display:block;font-size:13px;color:var(--ink);margin-bottom:4px}
+.rule .rno{
+  display:inline-flex;width:20px;height:20px;border-radius:5px;background:#eef2f7;color:#475569;
+  font-size:11px;font-weight:700;align-items:center;justify-content:center;margin-right:6px;vertical-align:1px;
+}
+.rule.warn{border-left:4px solid #be123c;background:#fffafc}
+
+/* ---------- 页脚 ---------- */
+footer{max-width:1180px;margin:0 auto;padding:0 16px 40px;color:var(--ink3);font-size:12px;line-height:1.7}
+footer code{background:#eef2f7}
+#top{
+  position:fixed;right:18px;bottom:18px;width:40px;height:40px;border-radius:50%;
+  border:1px solid var(--line);background:#fff;color:var(--ink2);cursor:pointer;
+  box-shadow:0 2px 10px rgba(16,24,40,.14);font-size:16px;display:none;z-index:30;
+}
+#top.show{display:block}
+#top:hover{color:var(--accent);border-color:#c9dbff}
+.hidden{display:none !important}
+mark{background:#fff3a8;color:inherit;padding:0 2px;border-radius:3px}
+
+/* ---------- 小标题 ---------- */
+.pad h3{
+  font-size:14px;line-height:1.35;margin:22px 0 12px;padding-left:10px;
+  border-left:4px solid var(--accent);font-weight:700;
+}
+.pad h3:first-child{margin-top:0}
+.pad h3 em{font-style:normal;font-weight:400;font-size:12px;color:var(--ink3);margin-left:8px}
+.pad h4{font-size:13px;margin:16px 0 8px;color:#334c66}
+
+/* ---------- 响应式 / 打印 ---------- */
+@media (max-width:760px){
+  .layer{flex-direction:column;gap:8px}
+  .layer-id{flex-direction:row;border-right:0;border-bottom:1px dashed var(--line);padding:0 0 8px;gap:8px}
+  .layer-id b{font-size:16px}
+  .search input{width:120px}
+  .hero h1{font-size:21px}
+  .farw{flex:0 0 100%;height:22px;transform:rotate(90deg)}
+}
+@media print{
+  body{background:#fff;font-size:11px}
+  nav.toc,#top,.search,.details-tools,.hero .meta{display:none !important}
+  header.hero{background:#fff;color:#000;border-bottom:2px solid #000;padding:0 0 10px}
+  header.hero .chip{display:none}
+  main{max-width:none;padding:0}
+  section.card{box-shadow:none;border-color:#bbb;break-inside:avoid;margin-bottom:10px}
+  details{border-color:#bbb}
+  details:not([open]) .inner{display:block}
+  details .inner{display:block !important}
+  a{color:#000;text-decoration:none}
+  .tw{overflow:visible;max-height:none}
+  th{position:static}
+  .step,.rule,.n,.fbox{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <h1>MSIF AI TOOLS アーキテクチャ図
+      <small>图纸 → 部品明细 → 数据库 → Excel ｜ 维护时用来定位「改这里会影响哪里」</small>
+    </h1>
+    <div class="meta">
+      <span class="chip"><b>形态</b> WinForms 桌面批处理</span>
+      <span class="chip"><b>框架</b> .NET Framework 4.8</span>
+      <span class="chip"><b>固定 x64</b></span>
+      <span class="chip"><b>存储</b> SQLite（每图纸文件夹 1 份）+ SQL Server 2 台</span>
+      <span class="chip"><b>依据</b> <code style="background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.3);color:#fff">MSIFAITOOLS.csproj</code> 文件清单 + 各 .cs 头部注释</span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc">
+  <div class="toc-inner">
+    <div class="toc-links">
+      <a href="#s1">1 概要</a>
+      <a href="#s2">2 运行形态</a>
+      <a href="#s3">3 分层架构</a>
+      <a href="#s4">4 处理流程</a>
+      <a href="#s5">5 数据资产</a>
+      <a href="#s6">6 类职责</a>
+      <a href="#s7">7 画面</a>
+      <a href="#s8">8 设计约束</a>
+      <a href="#s9">9 外部接口</a>
+      <a href="#s10">10 术语</a>
+      <a href="#s11">11 文档</a>
+      <a href="#s12">12 维护指引</a>
+    </div>
+    <div class="search">
+      <input id="q" type="search" placeholder="搜索 类名 / 文件名 / 步骤…" autocomplete="off">
+      <button class="clear" id="qClear" title="清除">清除</button>
+    </div>
+  </div>
+</nav>
+
+<main>
+<section class="card" id="s1">
+  <h2><span class="no">1</span>概要<span class="sub">一句话 + 一张全景图</span></h2>
+  <div class="pad">
+    <p>一个围绕「<b>图纸文件夹</b>」工作的批处理工具：把 PDF 图纸分解成中间文本 → 用确定性规则或 AI 生成部品明细 → 落到每个图纸文件夹一份的 SQLite → 在画面上人工修正 → 导出 Excel / 写主档数据库。</p>
+
+    <div class="flow">
+      <div class="fbox file">
+        <div class="k">input</div><b>图纸文件夹</b>
+        <span>第一层放 PDF；同层 <code>*.xlsx</code> 只用于特注品</span>
+      </div>
+      <div class="farw">→</div>
+      <div class="fbox file">
+        <div class="k">step 0</div><b>分解 / 分类</b>
+        <span>CadPartSplitter.exe + PdfSplitService + PdfClassifier → <code>AiAppData\</code> 中间文件</span>
+      </div>
+      <div class="farw">→</div>
+      <div class="fbox ai">
+        <div class="k">analysis</div><b>两条分析路线</b>
+        <span><b>CMD 分析</b>（S0M/S0C + S1〜S6）与 <b>AI 分析</b>（特注品数量），写同一张表</span>
+      </div>
+      <div class="farw">→</div>
+      <div class="fbox db">
+        <div class="k">store</div><b>SQLite</b>
+        <span><code>AiAppData\MSIF_Parts.db</code> 的部品基本信息表（按図番整批替换）</span>
+      </div>
+      <div class="farw">→</div>
+      <div class="fbox ui">
+        <div class="k">human</div><b>部品信息画面</b>
+        <span>看 PDF + 改部材名 / 部品コード / 数量 / 使い分け，保存回 SQLite</span>
+      </div>
+      <div class="farw">→</div>
+      <div class="fbox file">
+        <div class="k">output</div><b>Excel / 主档 DB</b>
+        <span>导出 xlsx；部材部品・mapping・置换表写 SQL Server</span>
+      </div>
+    </div>
+
+    <div class="note">
+      <b>三条贯穿全局的事实</b><br>
+      ① 中间产物（<code>AiAppData\</code> 下的 txt / csv / json）是「契约」，外部程序与本工具通过它们交接，<b>不共享内存、不互相引用</b>。<br>
+      ② 分析结果只有一处落地：SQLite 的部品基本信息表；画面、Excel、后续步骤都读它。<br>
+      ③ 主档（部材部品 / mapping / 置换表 / 部品マスタ）才是全公司共享的 SQL Server / 本机文件，图纸文件夹里的 DB 是一次性工作区。
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s2">
+  <h2><span class="no">2</span>运行形态与技术栈<span class="sub">它是什么程序、跑在什么之上</span></h2>
+  <div class="pad">
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:130px">项目</th><th>内容</th><th style="width:280px">维护注意</th></tr></thead>
+        <tbody>
+          <tr><td>输出类型</td><td>WinExe（Windows 桌面 GUI，无控制台窗口）</td><td>不能用 <code>Console.WriteLine</code> 看日志，日志走画面</td></tr>
+          <tr><td>框架</td><td>.NET Framework <b>4.8</b></td><td>不能用 .NET 6+ 的 API / <code>System.Text.Json</code> 以外的隐式包</td></tr>
+          <tr><td>平台</td><td><b>x64</b> 固定</td><td>pdfium 原生 DLL 只有 x64；改 AnyCPU 会「PDF 打不开」</td></tr>
+          <tr><td>工程格式</td><td>旧式 csproj（<code>&lt;Compile Include&gt;</code> 手工登记）</td><td><b>新增 / 移动 .cs 必须手工加一行</b>，否则「本地能跑、别人拉下来编译不过」</td></tr>
+          <tr><td>PDF</td><td>UglyToad.PdfPig（抽文字 / 坐标 / 表格）＋ pdfium（画面渲染）</td><td>抽取走 PdfPig、显示走 pdfium，两条路互不影响</td></tr>
+          <tr><td>数据库</td><td>System.Data.SQLite.Core（本地工作库）＋ SQL Server（主档）</td><td>SQLite 文件随图纸文件夹走，SQL Server 连接串存设置画面</td></tr>
+          <tr><td>Excel</td><td>ExcelDataReader.DataSet（读）＋ 自写 Xlsx 写入 / 导出；必要时调用本机 Excel</td><td>读不强依赖 Excel 安装；导出到 xlsx 用自写写入器</td></tr>
+          <tr><td>AI</td><td>HTTP（OpenAI 兼容 <code>/chat/completions</code>）或本机 <code>claude -p</code> CLI</td><td>密钥 / 模型 / 地址在【AI 设置】画面；不填也能跑不含 AI 的步骤</td></tr>
+          <tr><td>多语言</td><td>中文为主 + <code>UiText</code> 日语词典（运行中可切）</td><td>新增界面文字：代码写中文，日语词典补一条即可</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="tbl-cap" style="margin-top:16px"><b>启动顺序</b>（<code>Program.Main</code>，在打开主画面之前把「可能失败的东西」先检一遍）</p>
+    <div class="steps">
+      <div class="step s1">
+        <div class="step-top"><span class="code">1</span><span class="nm">语言 / 环境</span></div>
+        <dl><dt>做什么</dt><dd>读语言设置，决定全界面用中文还是日文（<code>UiText</code>）</dd>
+        <dt>失败</dt><dd>不影响启动，退回默认语言</dd></dl>
+      </div>
+      <div class="step s2">
+        <div class="step-top"><span class="code">2</span><span class="nm">部材部品主档</span></div>
+        <dl><dt>做什么</dt><dd>检查本机 SQLite 里的「部材 / 部品」目录是否可用，必要时建库（<code>MemberPartRepository</code> / <code>MemberPartCatalog</code>）</dd>
+        <dt>失败</dt><dd>提示后仍进主画面，只是部材名候选为空</dd></dl>
+      </div>
+      <div class="step s3">
+        <div class="step-top"><span class="code">3</span><span class="nm">部材名置换表</span></div>
+        <dl><dt>做什么</dt><dd>确认置换表（SQL Server <code>genpin</code>）连接信息存在（<code>MemberNameReplacementRepository</code>）</dd>
+        <dt>失败</dt><dd>置换功能不可用，其余照常</dd></dl>
+      </div>
+      <div class="step s4">
+        <div class="step-top"><span class="code">4</span><span class="nm">pdfium 自检</span></div>
+        <dl><dt>做什么</dt><dd>确认 x64 pdfium 原生库能加载（PDF 预览 / 图片渲染的前提）</dd>
+        <dt>失败</dt><dd>PDF 预览不可用 —— 多数是位数不对或 DLL 缺失</dd></dl>
+      </div>
+      <div class="step s5">
+        <div class="step-top"><span class="code">5</span><span class="nm">打开主画面</span></div>
+        <dl><dt>做什么</dt><dd><code>Application.Run(new Form1())</code>，进入事件驱动的消息循环</dd>
+        <dt>失败</dt><dd>未捕获异常 → <code>Program.Main</code> 层的兜底提示</dd></dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s3">
+  <h2><span class="no">3</span>分层架构<span class="sub">依赖只向下，所以能单独重跑</span></h2>
+  <div class="pad">
+    <div class="legend">
+      <i style="color:#0ea5e9">① 入口</i>
+      <i style="color:#3b82f6">② UI</i>
+      <i style="color:#8b5cf6">③ 编排</i>
+      <i style="color:#db2777">④ 规则</i>
+      <i style="color:#10b981">⑤ 数据</i>
+      <i style="color:#f59e0b">⑥ 基础设施</i>
+      <i style="color:#64748b">⑦ 外部</i>
+    </div>
+
+    <div class="layers">
+      <div class="layer" style="--c:var(--l1)">
+        <div class="layer-id"><b>①</b><span>入口</span></div>
+        <div class="layer-body">
+          <p class="layer-title">入口层<em>只做启动装配与全局兜底</em></p>
+          <div class="grid">
+            <div class="n"><b>Program.Main</b><span>语言、主档 DB、置换表、pdfium 自检 → <code>Application.Run(Form1)</code></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow"><span>创建并驱动</span></div>
+
+      <div class="layer" style="--c:var(--l2)">
+        <div class="layer-id"><b>②</b><span>UI</span></div>
+        <div class="layer-body">
+          <p class="layer-title">画面层<em>只负责「显示 + 收集输入 + 调服务」，不写业务规则</em></p>
+          <div class="grid">
+            <div class="n"><b>Form1</b><span>主画面：①输入设置 ②执行（开始分解 / CMD 分析 / AI 分析）③分步执行 ④运行日志 / 分类结果</span></div>
+            <div class="n"><b>PdfPreviewForm</b><span>PDF 预览（翻页 / 缩放 / 适合宽度）+ 帮助画面</span></div>
+            <div class="n"><b>PartBasicInfoForm</b><span>部品基本信息一览 + 编辑（<code>.PartNameCandidates</code> 补部品名候选）</span></div>
+            <div class="n"><b>MemberNamePickerForm</b><span>部材名选择（候选来自主档）</span></div>
+            <div class="n"><b>PartNameCandidatePopup</b><span>部品名候补弹出</span></div>
+            <div class="n"><b>AiSettingsForm</b><span>AI 提供方 / 地址 / 模型 / 密钥</span></div>
+            <div class="n"><b>MemberNameReplacementForm</b><span>部材名置换表编辑</span></div>
+            <div class="n"><b>MemberMappingDbSettingsForm</b><span>mapping / 置换表 的 SQL Server 连接设置</span></div>
+            <div class="n"><b>WindowLayoutHelper</b><span>统一窗口布局 / 缩放（各画面共用）</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow"><span>调用（构造函数注入参数，事件里发起）</span></div>
+
+      <div class="layer" style="--c:var(--l3)">
+        <div class="layer-id"><b>③</b><span>编排</span></div>
+        <div class="layer-body">
+          <p class="layer-title">编排层<em>决定「按什么顺序、做哪几步、失败怎么办」，不做细则判定</em></p>
+          <div class="grid">
+            <div class="n"><b>PdfSplitService</b><span>分解主体（替代旧 PDF_SPLIT.py）：逐页抽文字 / 表格 / 坐标写 <code>AiAppData\</code></span></div>
+            <div class="n"><b>CadPartSplitterRunner</b><span>起子进程 <code>CadPartSplitter.exe</code>，做零件分割；找不到就跳过</span></div>
+            <div class="n"><b>CmdPartAnalysisService</b><span>CMD 分析总编排：S0M → S0C → S1〜S6，逐步写日志</span></div>
+            <div class="n"><b>CmdAnalysisSteps / CmdAnalysisStepKind</b><span><b>步骤名与顺序的唯一定义处</b>；界面六个子按钮按 Kind 只重跑一步</span></div>
+            <div class="n"><b>SpecialProductQuantityAdvisor</b><span>现行【AI 分析】：特注品记录的「数量」设定</span></div>
+            <div class="n"><b>PartAnalysisService</b><span>旧【AI 分析】编排（已停用，仅留回退路径）</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow"><span>逐步调用规则类（每步一个类 / 一组类）</span></div>
+
+      <div class="layer" style="--c:var(--l4)">
+        <div class="layer-id"><b>④</b><span>规则</span></div>
+        <div class="layer-body">
+          <p class="layer-title">规则层<em>纯判定 + 纯变换，不认识 Form、不自己开连接</em></p>
+          <div class="grid">
+            <div class="n"><b>S0M CmdTzJsonMaintainer</b><span>维护 <code>classify\特注品.json</code>（AI 判定是否追加）</span></div>
+            <div class="n"><b>S0C CmdSpecialProductCsvExporter</b><span>生成 <code>AiAppData\&lt;文件名&gt;\特注品.csv</code></span></div>
+            <div class="n"><b>S0C CmdSpecialProductRule / AiAdvisor</b><span>特注品行判定；AI 补足 Excel 读不到的行 / 字段（2 次调用）</span></div>
+            <div class="n"><b>S1 CmdPartAnalyzer</b><span>装配图部品入库 + <code>PartCoordinateVerifier</code> / <code>XyCoordinateIndex</code> 坐标校验</span></div>
+            <div class="n"><b>S2 CmdCalloutPartSplitter</b><span>按 <code>parts_info.json</code> 的圈号 / 文字把 1 行拆多条（左右 / 上下）</span></div>
+            <div class="n"><b>S3 CmdInstructionPartCollector</b><span>要領図部品挂到装配图名下</span></div>
+            <div class="n"><b>S4 CmdTzPartCollector / CmdKindMatcher</b><span>特注品明细按「品種」挂到装配图名下</span></div>
+            <div class="n"><b>S5 CmdPartCodeNormalizer</b><span>颜色 → <code>□</code>、连续符号压成一个（只改部品コード）</span></div>
+            <div class="n"><b>S6 CmdUsageKindCollector</b><span>同図番内同规格多行填「使い分け」</span></div>
+            <div class="n"><b>PartsInfoIndex</b><span>读 <code>parts_info.json</code>：<code>callouts</code> / <code>texts</code> / <code>index</code></span></div>
+            <div class="n"><b>PartCodePairSplitter</b><span>部品コード <code>XXXR/L</code> ↔ 两条（表示时 + 保存时）</span></div>
+            <div class="n"><b>PdfClassifier / PluTablePageLocator</b><span>図面分类判定；拾い出し表页码定位</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="arrow"><span>读写模型（行对象进、行对象出；规则层不拼 SQL）</span></div>
+
+      <div class="layer" style="--c:var(--l5)">
+        <div class="layer-id"><b>⑤</b><span>数据</span></div>
+        <div class="layer-body">
+          <p class="layer-title">数据层<em>只做「表 ↔ 对象」的搬运，不认识 Cmd* 规则</em></p>
+          <div class="grid">
+            <div class="n"><b>PartBasicInfo</b><span>部品基本信息模型，与 SQLite 列一一对应（<code>DrawingNo</code> / <code>Page</code> / <code>Number</code> / <code>PartName</code> / <code>MemberName</code> / <code>PartDrawingNo</code> / <code>FrameKind</code> / <code>Quantity</code> / <code>BasicSize</code> / <code>CutSize</code> / <code>PartCode</code> / H・W 上下限 / <code>UsageKind</code> / <code>SpecialNote</code> / <code>VerifyStatus</code> / <code>Remark</code> / <code>Source*</code> / <code>PdfFile</code> / <code>LoginTime</code>）</span></div>
+            <div class="n"><b>PartBasicInfoRepository</b><span>建表 / 迁移 / 按図番整批替换 / 查询（工作库 = 图纸文件夹里的 SQLite）</span></div>
+            <div class="n"><b>MemberPartRepository</b><span>本机 SQLite：部材・部品主档读写</span></div>
+            <div class="n"><b>MemberPartCatalog</b><span>部材名 / 部品名候选（供画面下拉）</span></div>
+            <div class="n"><b>LocalBuhinBuzaiMappingRepository</b><span>本机 SQLite：部材↔部品 mapping 缓存</span></div>
+            <div class="n"><b>BuhinBuzaiMappingRepository</b><span>SQL Server <code>MSIF</code>：部材↔部品 mapping 正式表</span></div>
+            <div class="n"><b>MemberNameReplacementRepository</b><span>SQL Server <code>genpin</code>：部材名置换表</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow"><span>调用工具能力（抽文字 / 读写文件 / 调 API）</span></div>
+
+      <div class="layer" style="--c:var(--l6)">
+        <div class="layer-id"><b>⑥</b><span>基础设施</span></div>
+        <div class="layer-body">
+          <p class="layer-title">基础设施层<em>与业务无关的通用能力</em></p>
+          <div class="grid">
+            <div class="n"><b>PdfTextExtractor / PdfLayoutAnalyzer</b><span>PdfPig 抽文字、坐标、版面；<code>PdfTextSelection</code> 选区</span></div>
+            <div class="n"><b>pdfium 渲染</b><span>PDF / 图片转位图给画面用（x64 原生库）</span></div>
+            <div class="n"><b>ExcelFileCatalog / ExcelSheetDumper</b><span>列出 Excel 文件；整表原文 dump（不依赖分解产物）</span></div>
+            <div class="n"><b>XlsxSheetWriter / XlsxImageCatalog</b><span>写 xlsx、导出；读 xlsx 内嵌图片</span></div>
+            <div class="n"><b>AiSettingsStore / AiApiOptions</b><span>AI 设置的读取与保存（地址 / 模型 / 密钥 / 提供方）</span></div>
+            <div class="n"><b>ChatCompletionClient</b><span>OpenAI 兼容 <code>/chat/completions</code>；重试 / 超时 / Token 统计</span></div>
+            <div class="n"><b>ClaudeCodeCliClient</b><span>本机 <code>claude -p</code>：提示词走 stdin、系统提示词走临时文件</span></div>
+            <div class="n"><b>AiPromptStore / *PromptStore</b><span>提示词外置（<code>Prompts\*.Prompt.txt</code>）+ exe 内置兜底</span></div>
+            <div class="n"><b>AiPartResponseParser</b><span>解析 AI 回复（JSON / 表格文本 → 行对象）</span></div>
+            <div class="n"><b>UiText / UiText.Japanese</b><span>中日双语：代码里写中文，日语词典翻译</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow"><span>落到文件夹 / 数据库 / 外部进程</span></div>
+
+      <div class="layer" style="--c:var(--l7)">
+        <div class="layer-id"><b>⑦</b><span>外部</span></div>
+        <div class="layer-body">
+          <p class="layer-title">外部系统<em>本工具既不拥有、也不修改其内部逻辑</em></p>
+          <div class="grid">
+            <div class="n"><b>图纸文件夹</b><span>第一层 PDF + 同层 <code>*.xlsx</code>（特注品）—— 输入根</span></div>
+            <div class="n"><b>AiAppData\ 中间文件</b><span>txt / csv / json / png：本工具与外部程序之间的「契约」</span></div>
+            <div class="n"><b>classify\PdfInfoList.txt / 特注品.json</b><span>外部生成的图面分类清单 + 特注品清单（本工具读写）</span></div>
+            <div class="n"><b>SQLite ×2</b><span>① <code>AiAppData\MSIF_Parts.db</code> 工作库 ② 本机部材部品主档</span></div>
+            <div class="n"><b>SQL Server ×2</b><span><code>MSIF</code>（mapping）与 <code>genpin</code>（部品マスタ / 置换表）</span></div>
+            <div class="n"><b>AI 提供方</b><span>云端 OpenAI 兼容接口，或本机 Claude CLI</span></div>
+            <div class="n"><b>CadPartSplitter.exe</b><span>外部零件分割程序（<code>CadSplit</code> 勾选时调用）</span></div>
+            <div class="n"><b>部品マスタ\Tbl_部品マスタ.csv</b><span>部品コード正規化用的颜色表（图纸文件夹内）</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="dep-rule">
+      <div><b>UI 层不认识规则类</b>Form1 / PartBasicInfoForm 只调 ③ 编排层的 Service，不直接 new <code>Cmd*Analyzer</code>。所以「批量跑」与「画面跑」是同一条路。</div>
+      <div><b>编排 → 规则 → 数据，只向下</b>规则类由编排层构造并传入 Repository；规则类自己不 <code>new</code> 连接、不读配置文件。</div>
+      <div><b>数据层不认识 Cmd*</b>Repository 只接收 <code>PartBasicInfo</code> 这类模型。改表结构 = 改「模型 + Repository + 画面列」三处，不会波及分析规则。</div>
+      <div><b>规则层不 new Form</b>所以 CMD 分析可以<b>脱离画面重跑</b>；界面上六个分步按钮只是用不同 <code>CmdAnalysisStepKind</code> 调同一个 Service。</div>
+      <div><b>基础设施层无业务语义</b><code>AiPromptStore</code> / <code>XlsxSheetWriter</code> / <code>ChatCompletionClient</code> 不认识「特注品」「使い分け」；业务词汇只在 ④ 规则层出现。</div>
+      <div><b>外部一律当「不可靠」</b>exe 缺失、DB 连不上、AI 没密钥，都在调用处降级跳过，<b>不中断整批</b>。</div>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s4">
+  <h2><span class="no">4</span>主要处理流程<span class="sub">点一个按钮，背后到底跑了什么</span></h2>
+  <div class="pad">
+    <h3>4.1 全景<em>四个按钮，一条数据流</em></h3>
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:96px">按钮</th><th style="width:120px">入口方法</th><th>做什么</th><th style="width:230px">产物</th></tr></thead>
+        <tbody>
+          <tr><td><b>开始分解</b></td><td><code>Form1</code> 分解按钮</td><td>（可选）<code>CadPartSplitter.exe</code> 做零件分割 → <code>PdfSplitService</code> 抽文字 / 表格 / 坐标 → <code>PdfClassifier</code> 读分类清单 → 填分类一览</td><td><code>AiAppData\</code> 下 txt / csv / json / png；一览里每行的分类</td></tr>
+          <tr><td><b>CMD 分析</b></td><td><code>CmdPartAnalysisService.Run</code></td><td>第 0 步 <code>S0M</code> + 最前面 <code>S0C</code> + <code>S1</code>〜<code>S6</code>（见 4.3）</td><td>SQLite 部品基本信息表（按図番替换）+ 日志</td></tr>
+          <tr><td><b>AI 分析</b></td><td><code>SpecialProductQuantityAdvisor.Run</code></td><td>对文件名第 5 位是 <code>Z</code> 的 Excel，用 AI 定「数量」并写库（见 4.4）</td><td>同一张 SQLite 表（表结构与 CMD 分析共用）</td></tr>
+          <tr><td><b>部品信息</b></td><td><code>PartBasicInfoForm</code></td><td>一览 + 编辑 + 保存 + 导出 Excel（见 4.5）</td><td>xlsx 导出文件；保存写回 SQLite</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note">
+      <b>批处理期间按钮全灰</b>：<code>Form1._allStepsRunning</code> 保证整批结束前不会再被点第二次；
+      分步执行面板（<code>DEBUG</code> 勾选后才显示）用来只重跑其中一步。
+    </div>
+
+    <h3>4.2 第 0 步：分解与分类<em>由【开始分解】完成，不属于【CMD 分析】</em></h3>
+    <div class="steps">
+      <div class="step s1">
+        <div class="step-top"><span class="code">①</span><span class="nm">选文件夹</span></div>
+        <dl><dt>读什么</dt><dd>第一层 <code>*.pdf</code>；同层 <code>*.xlsx</code> 只用于特注品，不进 PDF 分类一览</dd>
+        <dt>写什么</dt><dd>—</dd></dl>
+      </div>
+      <div class="step s2">
+        <div class="step-top"><span class="code">②</span><span class="nm">零件分割（可选）</span></div>
+        <dl><dt>谁做</dt><dd><code>CadPartSplitterRunner</code> → 子进程 <code>CadPartSplitter.exe</code></dd>
+        <dt>产出</dt><dd><code>01_アッセンブリ図_部品機能情報.csv</code> / <code>01_アッセンブリ図_要領図.csv</code> / <code>02_要領図_部品機能情報.csv</code>，以及页目录 <code>&lt;図番&gt;</code> / <code>&lt;図番&gt;_P&lt;页码&gt;</code>（含 <code>parts_info.json</code>）</dd>
+        <dt>缺失</dt><dd>找不到 exe → 跳过，不报错；后续步骤各自因缺文件跳过</dd></dl>
+      </div>
+      <div class="step s3">
+        <div class="step-top"><span class="code">③</span><span class="nm">文字 / 版面抽取</span></div>
+        <dl><dt>谁做</dt><dd><code>PdfSplitService</code>（纯 .NET，替代旧 <code>PDF_SPLIT.py</code>）</dd>
+        <dt>产出</dt><dd><code>AiAppData\&lt;図番&gt;\</code> 下：<code>xy.txt</code> / <code>xy_imgtext.txt</code> / <code>table.txt</code> / <code>plu_text</code> / <code>plu_layout</code> / <code>plu_table</code> / <code>plu_image</code> / <code>plu_all.txt</code></dd></dl>
+      </div>
+      <div class="step s4">
+        <div class="step-top"><span class="code">④</span><span class="nm">図面分类</span></div>
+        <dl><dt>谁做</dt><dd><code>PdfClassifier</code> 读 <code>classify\PdfInfoList.txt</code>（外部生成，本工具只读四列：図番号 / 文件名 / 图面分类 / 分类依据）</dd>
+        <dt>兜底</dt><dd>主清单没有 → 读该图自己的 <code>PdfInfoList.txt</code>；两处都没有 → <b>未知</b>（画面标黄）</dd></dl>
+      </div>
+      <div class="step s5">
+        <div class="step-top"><span class="code">⑤</span><span class="nm">填分类一览</span></div>
+        <dl><dt>画面</dt><dd>PDF 行（参与 CMD / AI 分析）+ Excel 行（只显示 / 预览，不参与分析）</dd>
+        <dt>交互</dt><dd>选中行自动预览 PDF；双击打开【部品信息】</dd></dl>
+      </div>
+    </div>
+    <div class="order-note"><span class="pill">分类值</span> 基本図 / 加工図 / アッセンブリ図 / 要領図 / 未知 —— <b>只有 アッセンブリ図</b> 会被 CMD 分析的第 2〜6 步处理。</div>
+
+    <h3>4.3 CMD 分析：7 步<em>步骤名与顺序的唯一定义处 = <code>Services\CmdAnalysisStep.cs</code></em></h3>
+    <div class="steps">
+      <div class="step s0m">
+        <div class="step-top"><span class="code">S0M</span><span class="nm">特注品.json 维护</span><span class="tag t-ai">AI</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdTzJsonMaintainer</code> + <code>TzJsonMaintainPromptStore</code></dd>
+          <dt>输入</dt><dd>文件名第 5 位是 <code>Z</code> 的 xlsx（json 里已有该文件的跳过）</dd>
+          <dt>输出</dt><dd>AI 判定后补 <code>classify\特注品.json</code></dd>
+          <dt>DB</dt><dd><b>不碰</b></dd>
+        </dl>
+      </div>
+      <div class="step s0c">
+        <div class="step-top"><span class="code">S0C</span><span class="nm">特注品 CSV 生成</span><span class="tag t-ai">AI 补足</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdSpecialProductCsvExporter</code> + <code>CmdSpecialProductRule</code> + <code>CmdSpecialProductAiAdvisor</code></dd>
+          <dt>输入</dt><dd>同上 xlsx 的部品表；AI 补足时另读 <code>AiAppData\&lt;図番&gt;\plu_table.txt</code></dd>
+          <dt>输出</dt><dd><code>AiAppData\&lt;文件名&gt;\特注品.csv</code>（品種 / 部品名 / 枠区分 / 部品コード / 員数 / 追加対応特注寸法）</dd>
+          <dt>要点</dt><dd>AI 只补 Excel 读不到的内容，Excel 已有的值一律不动（正常 2 次调用）；<b>不碰 DB</b></dd>
+        </dl>
+      </div>
+      <div class="step s1">
+        <div class="step-top"><span class="code">S1</span><span class="nm">装配图部品入库</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdPartAnalyzer</code> + <code>PartCoordinateVerifier</code> + <code>XyCoordinateIndex</code></dd>
+          <dt>输入</dt><dd><code>01_アッセンブリ図_部品機能情報.csv</code>、<code>xy.txt</code></dd>
+          <dt>输出</dt><dd>新建行 + 坐标校验结果 → 部品基本信息表</dd>
+        </dl>
+      </div>
+      <div class="step s2">
+        <div class="step-top"><span class="code">S2</span><span class="nm">圈号拆分</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdCalloutPartSplitter</code> + <code>PartsInfoIndex</code></dd>
+          <dt>输入</dt><dd><code>parts_info.json</code> 的 <code>callouts</code> / <code>texts</code></dd>
+          <dt>输出</dt><dd>同一番号落在多张零件图且文字互为包含 → 按左右 / 上下方向把方括号内容加进部品名，<b>1 行拆成多条</b></dd>
+        </dl>
+      </div>
+      <div class="step s3">
+        <div class="step-top"><span class="code">S3</span><span class="nm">要領図部品追加</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdInstructionPartCollector</code></dd>
+          <dt>输入</dt><dd><code>01_アッセンブリ図_要領図.csv</code>、各 <code>02_要領図_部品機能情報.csv</code></dd>
+          <dt>输出</dt><dd>要領図部品挂到装配图名下（部品図番 = 要領図，备註 <code>品種：共通</code>）</dd>
+        </dl>
+      </div>
+      <div class="step s4">
+        <div class="step-top"><span class="code">S4</span><span class="nm">特注品.json 部品追加</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdTzPartCollector</code> + <code>CmdKindMatcher</code> + <code>CmdSpecialProductRule</code></dd>
+          <dt>输入</dt><dd><code>AiAppData\&lt;文件名&gt;\特注品.csv</code>（无 CSV 时退回 <code>classify\特注品.json</code>）、清单「品種」列</dd>
+          <dt>输出</dt><dd>品種命中的特注明细挂到装配图名下（备註 <code>品種：…；特注寸法：…</code>）</dd>
+        </dl>
+      </div>
+      <div class="step s5">
+        <div class="step-top"><span class="code">S5</span><span class="nm">部品コード正規化</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdPartCodeNormalizer</code></dd>
+          <dt>输入</dt><dd><code>部品マスタ\Tbl_部品マスタ.csv</code>（「色」列）</dd>
+          <dt>输出</dt><dd>颜色 → <code>□</code>、连续符号压成一个 <code>□</code>（<b>只改部品コード</b>）；撞唯一键的行跳过并记警告</dd>
+        </dl>
+      </div>
+      <div class="step s6">
+        <div class="step-top"><span class="code">S6</span><span class="nm">使い分け自動設定</span></div>
+        <dl>
+          <dt>实现</dt><dd><code>CmdUsageKindCollector</code></dd>
+          <dt>输入</dt><dd>SQL Server <code>genpin.dbo.T_M_PartsMaster</code>（<code>[ShapeNumber]</code> / <code>[BranchNumber]</code>）；连不上时退回 <code>hiroidashiData\*.xlsx</code> 第 4 / 12 列</dd>
+          <dt>输出</dt><dd>同一図番内「部品名 / 区分 / 参照元 / 部品コード / H・W 上下限」全相同的多行，按顺序填「使い分け」</dd>
+        </dl>
+      </div>
+
+    </div>
+    <div class="order-note"><span class="pill">顺序不能换</span> <b>第 5 步必须在第 6 步之前</b>：正規化后的部品コード 是 <code>MEA□429</code> 这种写法，正好和 <code>[ShapeNumber]</code> 的通配写法一致，查表才准。</div>
+    <div class="note" style="margin-top:12px">
+      <b>共同点</b>：第 2〜6 步只对 <code>classify\PdfInfoList.txt</code> 里「図面分类 = アッセンブリ図」的记录生效；
+      全流程写的是<b>同一个 SQLite 表</b>（<code>PartBasicInfoRepository.TableName</code>），按 <code>図番</code> 整批替换，
+      并且与【AI 分析】共用表结构 —— 所以两条路的结果在画面上一模一样。
+    </div>
+
+    <h3>4.4 AI 分析<em>现行 = 特注品记录的「数量」设定</em></h3>
+    <div class="steps">
+      <div class="step s0m">
+        <div class="step-top"><span class="code">1</span><span class="nm">找対象文件</span></div>
+        <dl><dt>范围</dt><dd>PDF 文件夹下文件名第 5 位是 <code>Z</code> 的 Excel（<code>.xls</code> / <code>.xlsx</code> / <code>.xlsm</code>）</dd></dl>
+      </div>
+      <div class="step s0m">
+        <div class="step-top"><span class="code">2</span><span class="nm">取原文</span></div>
+        <dl><dt>实现</dt><dd><code>ExcelSheetDumper</code> 整表原文 dump（<b>不依赖</b>分解产物）</dd></dl>
+      </div>
+      <div class="step s0m">
+        <div class="step-top"><span class="code">3</span><span class="nm">调 AI</span><span class="tag t-ai">AI</span></div>
+        <dl><dt>实现</dt><dd><code>ChatCompletionClient.Complete(...)</code>，每个文件 1 次</dd>
+        <dt>分支</dt><dd>云端：OpenAI 兼容接口（<code>AiApiOptions</code>）／ 本机：<code>ClaudeCodeCliClient</code>（<code>claude -p</code>，提示词走 stdin）</dd></dl>
+      </div>
+      <div class="step s0m">
+        <div class="step-top"><span class="code">4</span><span class="nm">解析 + 写库</span></div>
+        <dl><dt>解析</dt><dd><code>AiPartResponseParser</code> → 行对象（数量等字段）</dd>
+        <dt>写库</dt><dd>按 <code>図番</code> 写同一张 SQLite 表</dd>
+        <dt>无密钥</dt><dd>只报「未配置 AI 密钥」并跳过，不影响其它步骤</dd></dl>
+      </div>
+    </div>
+    <div class="note">
+      旧的【AI 分析】（<code>PartAnalysisService</code> / <code>AiPartAnalyzer</code>：整表读 PDF 生成部品名 / 部材名）
+      <b>已停用</b>，只留回退路径；现行 AI 分析就是上面这条「特注品数量」。
+    </div>
+
+    <h3>4.5 部品信息画面<em>人工修正 + 导出</em></h3>
+    <div class="steps">
+      <div class="step s1">
+        <div class="step-top"><span class="code">1</span><span class="nm">加载</span></div>
+        <dl><dt>读什么</dt><dd>SQLite 里选中 <code>図番</code> 的所有行 → 表格</dd></dl>
+      </div>
+      <div class="step s2">
+        <div class="step-top"><span class="code">2</span><span class="nm">部品コード R/L 拆条</span></div>
+        <dl><dt>实现</dt><dd><code>PartCodePairSplitter</code>：<code>XXXR/L</code> / <code>XXXL/R</code> 在画面上显示成两条</dd></dl>
+      </div>
+      <div class="step s3">
+        <div class="step-top"><span class="code">3</span><span class="nm">补候选值</span></div>
+        <dl><dt>部材名</dt><dd><code>MemberPartCatalog</code> 主档候选；选择用 <code>MemberNamePickerForm</code></dd>
+        <dt>部品名</dt><dd><code>.PartNameCandidates</code> + <code>PartNameCandidatePopup</code></dd></dl>
+      </div>
+      <div class="step s4">
+        <div class="step-top"><span class="code">4</span><span class="nm">编辑</span></div>
+        <dl><dt>可改</dt><dd>部品名 / 部材名 / 部品コード / 数量 / 枠区分 / 使い分け / 特注寸法 / 备註 等（<code>VerifyStatus</code> 显示校验状态）</dd></dl>
+      </div>
+      <div class="step s5">
+        <div class="step-top"><span class="code">5</span><span class="nm">保存</span></div>
+        <dl><dt>写回</dt><dd>R/L 两条合回一行 → 写 SQLite（同一张表）</dd></dl>
+      </div>
+      <div class="step s6">
+        <div class="step-top"><span class="code">6</span><span class="nm">导出</span></div>
+        <dl><dt>实现</dt><dd><code>XlsxSheetWriter</code> 导出 xlsx；需要时启动 Excel 打开</dd></dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s5">
+  <h2><span class="no">5</span>数据资产地图<span class="sub">谁生成 → 谁读；改一处要跟着改哪些</span></h2>
+  <div class="pad">
+    <h3>5.1 文件系统<em>图纸文件夹侧 + 程序目录侧</em></h3>
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:330px">路径</th><th style="width:150px">谁生成</th><th style="width:170px">谁读</th><th>内容 / 用途</th></tr></thead>
+        <tbody>
+          <tr><td><code>&lt;PDF 文件夹&gt;\*.pdf</code></td><td>现场（人）</td><td>分解 / 预览 / 分类</td><td>输入图纸（第一层）</td></tr>
+          <tr><td><code>&lt;PDF 文件夹&gt;\*.xlsx</code>（文件名第 5 位 <code>Z</code>）</td><td>现场（人）</td><td><code>S0M</code> / <code>S0C</code> /【AI 分析】</td><td>特注品明细表（同层，不进 PDF 分类一览）</td></tr>
+          <tr><td><code>AiAppData\&lt;図番&gt;\xy.txt</code></td><td><code>PdfSplitService</code></td><td><code>S1</code>（坐标校验）</td><td>每段文字 + 坐标</td></tr>
+          <tr><td><code>AiAppData\&lt;図番&gt;\xy_imgtext.txt</code> / <code>table.txt</code></td><td><code>PdfSplitService</code></td><td>规则 / 画面</td><td>图上图片内文字、抽出的表格</td></tr>
+          <tr><td><code>AiAppData\&lt;図番&gt;\plu_text / plu_layout / plu_table / plu_image / plu_all.txt</code></td><td><code>PdfSplitService</code> + <code>PluTablePageLocator</code></td><td><code>S0C</code> 的 AI 补足、规则、画面</td><td>拾い出し表（部品表）的文字 / 版面 / 图片，<b>AI 只看这里的原文</b></td></tr>
+          <tr><td><code>AiAppData\&lt;図番&gt;[_P&lt;页码&gt;]\parts_info.json</code></td><td>【开始分解】</td><td><code>S2</code>（<code>PartsInfoIndex</code>）、画面部材名计算</td><td>页目录里零件图的文字与圈号坐标（<code>callouts</code> / <code>texts</code> / <code>index</code>）</td></tr>
+          <tr><td><code>AiAppData\</code> 下 <code>01_アッセンブリ図_部品機能情報.csv</code> / <code>01_アッセンブリ図_要領図.csv</code> / <code>02_要領図_部品機能情報.csv</code></td><td><code>CadPartSplitter.exe</code>（外部）</td><td><code>S1</code> / <code>S3</code></td><td>零件分割结果（部品機能情報 / 要領図）</td></tr>
+          <tr><td><code>classify\PdfInfoList.txt</code></td><td>外部（本工具只读四列）</td><td><code>PdfClassifier</code>、<code>S2</code>〜<code>S6</code></td><td>図番号 / 文件名 / 图面分类 / 分类依据</td></tr>
+          <tr><td><code>classify\特注品.json</code></td><td>外部 + <code>S0M</code>（AI 判定后补）</td><td><code>S0M</code>（跳过已有）、<code>S4</code>（CSV 缺失时回退）</td><td>哪些文件 / 品種是特注品</td></tr>
+          <tr><td><code>AiAppData\&lt;文件名&gt;\特注品.csv</code></td><td><code>S0C</code></td><td><code>S4</code></td><td>品種 / 部品名 / 枠区分 / 部品コード / 員数 / 追加対応特注寸法</td></tr>
+          <tr><td><code>部品マスタ\Tbl_部品マスタ.csv</code></td><td>外部</td><td><code>S5</code></td><td>「色」列 → 部品コード正規化</td></tr>
+          <tr><td><code>hiroidashiData\*.xlsx</code></td><td>外部</td><td><code>S6</code>（DB 连不上时的兜底）</td><td>第 4 / 12 列 = <code>[ShapeNumber]</code> / <code>[BranchNumber]</code> 等价物</td></tr>
+          <tr><td><code>Prompts\*.Prompt.txt</code></td><td>开发者（运行时可改）</td><td>各 <code>*PromptStore</code></td><td>提示词原文；exe 内有内置兜底</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note">
+      <code>AiAppData</code> 下的「図番 子文件夹名 = PDF 文件名去扩展名」，由 <code>PdfSplitService.OutputRootFolderName</code> 决定；
+      <code>S2</code> 用的 <code>parts_info.json</code> 在<b>页目录</b>里（<code>&lt;図番&gt;</code> 或 <code>&lt;図番&gt;_P&lt;页码&gt;</code>），不在图番根目录；
+      <code>特注品.csv</code> 的文件夹名用的是那张 xlsx 的文件名（去扩展名），与图番子文件夹可能不同名。
+    </div>
+    <h3>5.2 数据库<em>4 类库：1 个工作库 + 本机 SQLite 主档 + 2 台 SQL Server</em></h3>
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:200px">库</th><th style="width:150px">类型 / 位置</th><th style="width:170px">表</th><th style="width:160px">谁写</th><th>谁读 / 说明</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>工作库</b><br><code>PartBasicInfoRepository</code></td>
+            <td>SQLite<br><code>&lt;PDF 文件夹&gt;\AiAppData\MSIF_Parts.db</code></td>
+            <td><code>PartBasicInfoRepository.TableName</code>（部品基本信息）</td>
+            <td>CMD 分析（按図番整批替换）、【AI 分析】、部品信息画面保存</td>
+            <td>部品信息画面、Excel 导出、后续处理。<b>一个图纸文件夹一份</b>，删了重跑即可重建</td>
+          </tr>
+          <tr>
+            <td><b>本机主档</b><br><code>MemberPartRepository</code> / <code>MemberPartCatalog</code></td>
+            <td>SQLite<br>本机（程序侧）</td>
+            <td>部材 / 部品 目录</td>
+            <td>主档维护、<code>Program.Main</code> 自检建库</td>
+            <td>画面上的部材名 / 部品名候选、部材部品对照</td>
+          </tr>
+          <tr>
+            <td><b>本机 mapping</b><br><code>LocalBuhinBuzaiMappingRepository</code></td>
+            <td>SQLite<br>本机（缓存）</td>
+            <td>部材↔部品 mapping</td>
+            <td>画面保存时的本地缓存</td>
+            <td>离线也能出候选；正式数据在 SQL Server <code>MSIF</code></td>
+          </tr>
+          <tr>
+            <td><b>SQL Server <code>MSIF</code></b><br><code>BuhinBuzaiMappingRepository</code></td>
+            <td>SQL Server<br>连接串由设置画面保存</td>
+            <td>部材↔部品 mapping 正式表</td>
+            <td>部品信息画面保存时同步</td>
+            <td>全公司共享主档；连不上只影响这一步同步，<b>不阻断分析</b></td>
+          </tr>
+          <tr>
+            <td><b>SQL Server <code>genpin</code></b><br><code>MemberNameReplacementRepository</code> / <code>S6</code></td>
+            <td>SQL Server<br>同上</td>
+            <td>部材名置换表、<code>dbo.T_M_PartsMaster</code></td>
+            <td>置换表编辑画面</td>
+            <td><code>S6</code> 读 <code>[ShapeNumber]</code> / <code>[BranchNumber]</code>；置换表供部材名替换</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>5.3 配置与运行状态<em>持久化的只有「设置」</em></h3>
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:230px">项</th><th style="width:230px">保存者</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>AI 提供方 / 地址 / 模型 / 密钥</td><td><code>AiSettingsStore</code> + <code>AiApiOptions</code></td><td>由【AI 设置】画面编辑；缺失时 AI 步骤只提示并跳过</td></tr>
+          <tr><td>SQL Server 连接串</td><td><code>MemberMappingDbSettingsForm</code></td><td>mapping / 置换表用；填错了表现为「连不上主档」</td></tr>
+          <tr><td>界面语言</td><td><code>UiText</code></td><td>中文 / 日本語，运行中可切</td></tr>
+          <tr><td>批处理进行中标志</td><td><code>Form1._allStepsRunning</code></td><td><b>不持久化</b>：只用于跑批期间禁用按钮</td></tr>
+          <tr><td>运行日志</td><td>画面「运行日志」区</td><td>不落磁盘；要留证据请跑完后复制</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s6">
+  <h2><span class="no">6</span>层内类职责一览<span class="sub">按文件夹分组，一行一个类</span></h2>
+  <div class="pad">
+    <div class="details-tools">
+      <button id="openAll">全部展开</button>
+      <button id="closeAll">全部收起</button>
+    </div>
+
+    <details open>
+      <summary>6.1 画面层（根目录 <code>*.cs</code> + <code>*.Designer.cs</code>）</summary>
+      <div class="inner">
+        <div class="tw">
+          <table>
+            <thead><tr><th style="width:250px">类</th><th>职责</th><th style="width:170px">触发</th></tr></thead>
+            <tbody>
+              <tr><td><code>Form1</code></td><td>主画面：① 输入设置 ② 执行（开始分解 / CMD 分析 / AI 分析）③ 分步执行（<code>DEBUG</code>）④ 运行日志 / 分类结果；批处理期间禁用按钮</td><td>程序启动</td></tr>
+              <tr><td><code>PdfPreviewForm</code></td><td>PDF 预览：上一页 / 下一页 / 放大 / 缩小 / 适合宽度 / 适合页面 / 1:1 / 外部打开</td><td>选中行、预览按钮</td></tr>
+              <tr><td><code>PartBasicInfoForm</code></td><td>部品基本信息一览 + 单元格编辑 + 保存 + 导出 Excel</td><td>双击分类一览的行</td></tr>
+              <tr><td><code>PartBasicInfoForm.PartNameCandidates</code></td><td>部品名候选的收集与过滤（partial 类）</td><td>编辑部品名时</td></tr>
+              <tr><td><code>PartNameCandidatePopup</code></td><td>部品名候选弹出列表</td><td>输入框获得焦点 / 输入</td></tr>
+              <tr><td><code>MemberNamePickerForm</code><span class="tag t-ui">+ .Style</span></td><td>部材名选择（候选来自主档，带搜索）</td><td>编辑部材名时</td></tr>
+              <tr><td><code>AiSettingsForm</code></td><td>AI 提供方 / 地址 / 模型 / 密钥 的设置画面</td><td>菜单 / 提示未配置时</td></tr>
+              <tr><td><code>MemberNameReplacementForm</code></td><td>部材名置换表的编辑画面</td><td>菜单</td></tr>
+              <tr><td><code>MemberMappingDbSettingsForm</code></td><td>mapping / 置换表 的 SQL Server 连接设置</td><td>菜单</td></tr>
+              <tr><td><code>WindowLayoutHelper</code></td><td>窗口布局、DPI / 缩放、控件尺寸的公共工具</td><td>各画面初始化</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+    <details open>
+      <summary>6.2 编排层（<code>Services\</code>）</summary>
+      <div class="inner">
+        <div class="tw">
+          <table>
+            <thead><tr><th style="width:280px">类</th><th>职责</th><th style="width:150px">谁触发</th></tr></thead>
+            <tbody>
+              <tr><td><code>CmdAnalysisStep</code> / <code>CmdAnalysisSteps</code> / <code>CmdAnalysisStepKind</code></td><td><b>步骤序号、代号（S0M / S0C / S1〜S6）、显示名的唯一定义处</b>；界面子按钮按 Kind 只重跑一步</td><td>CMD 分析 / 分步按钮</td></tr>
+              <tr><td><code>CmdPartAnalysisService</code></td><td>CMD 分析总编排：按顺序调用各步、逐步写日志、汇总件数</td><td>CMD 分析按钮</td></tr>
+              <tr><td><code>PdfSplitService</code></td><td>分解主体（纯 .NET，替代旧 <code>PDF_SPLIT.py</code>）：逐页抽文字 / 表格 / 坐标 → <code>AiAppData\</code></td><td>开始分解</td></tr>
+              <tr><td><code>CadPartSplitterRunner</code></td><td>起子进程 <code>CadPartSplitter.exe</code> 做零件分割；exe 不存在 → 跳过</td><td>开始分解（<code>CadSplit</code> 勾选）</td></tr>
+              <tr><td><code>SpecialProductQuantityAdvisor</code></td><td><b>现行【AI 分析】</b>：特注品记录的「数量」设定</td><td>AI 分析按钮</td></tr>
+              <tr><td><code>PartAnalysisService</code></td><td>旧【AI 分析】编排（整表读 PDF 生成部品名 / 部材名）—— <b>已停用</b>，仅留回退</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
+    <details open>
+      <summary>6.3 规则层（<code>Services\</code>，按步骤排）</summary>
+      <div class="inner">
+        <div class="tw">
+          <table>
+            <thead><tr><th style="width:300px">类</th><th>职责</th><th style="width:110px">哪一步</th></tr></thead>
+            <tbody>
+              <tr><td><code>CmdTzJsonMaintainer</code> + <code>TzJsonMaintainPromptStore</code></td><td><code>classify\特注品.json</code> 维护：AI 判定该文件 / 品種是否追加，已有则跳过</td><td><code>S0M</code></td></tr>
+              <tr><td><code>CmdSpecialProductCsvExporter</code></td><td>读特注品 xlsx 的部品表 → 生成 <code>特注品.csv</code></td><td><code>S0C</code></td></tr>
+              <tr><td><code>CmdSpecialProductRule</code></td><td>哪些行 / 哪些列算「特注品」的判定</td><td><code>S0C</code> / <code>S4</code></td></tr>
+              <tr><td><code>CmdSpecialProductAiAdvisor</code> + <code>SpecialProductPromptStore</code></td><td>特注品 CSV 的 <b>AI 补足</b>：读该図番 <code>plu_table.txt</code>，只补 Excel 读不到的行 / 字段 / 特注寸法（正常 2 次调用）</td><td><code>S0C</code></td></tr>
+              <tr><td><code>CmdPartAnalyzer</code></td><td>解析 <code>01_アッセンブリ図_部品機能情報.csv</code> → 部品基本信息行</td><td><code>S1</code></td></tr>
+              <tr><td><code>PartCoordinateVerifier</code> + <code>XyCoordinateIndex</code></td><td>用 <code>xy.txt</code> 校验「这一行是不是真的画在图上那个位置」；<code>VerifyStatus</code> 的来源</td><td><code>S1</code></td></tr>
+              <tr><td><code>CmdCalloutPartSplitter</code></td><td>同一番号落在多张零件图且文字互为包含 → 按左右 / 上下把方括号内容加进部品名，1 行拆多条</td><td><code>S2</code></td></tr>
+              <tr><td><code>PartsInfoIndex</code></td><td>读 <code>parts_info.json</code>（<code>callouts</code> / <code>texts</code> / <code>index</code>），按页目录定位</td><td><code>S2</code> / 画面</td></tr>
+              <tr><td><code>CmdInstructionPartCollector</code></td><td>要領図部品挂到装配图名下（部品図番 = 要領図，备註 <code>品種：共通</code>）</td><td><code>S3</code></td></tr>
+              <tr><td><code>CmdTzPartCollector</code></td><td>把特注品明细（<code>特注品.csv</code>，缺失时退回 <code>特注品.json</code>）挂到装配图名下，备註写 <code>品種：…；特注寸法：…</code></td><td><code>S4</code></td></tr>
+              <tr><td><code>CmdKindMatcher</code></td><td>「品種」与清单 / 部品的匹配</td><td><code>S4</code></td></tr>
+              <tr><td><code>CmdPartCodeNormalizer</code></td><td>按 <code>Tbl_部品マスタ.csv</code> 的「色」列把颜色换成 <code>□</code>、连续符号压成一个（只改部品コード）；撞唯一键跳过</td><td><code>S5</code></td></tr>
+              <tr><td><code>CmdUsageKindCollector</code></td><td>同図番同规格多行按顺序填「使い分け」（<code>genpin.dbo.T_M_PartsMaster</code> → <code>hiroidashiData</code> 兜底）</td><td><code>S6</code></td></tr>
+              <tr><td><code>PartCodePairSplitter</code></td><td>部品コード <code>XXXR/L</code> / <code>XXXL/R</code> ↔ 两条（<b>表示时拆、保存时合</b>）</td><td>部品信息画面</td></tr>
+              <tr><td><code>PdfClassifier</code></td><td>按 <code>classify\PdfInfoList.txt</code> 判定図面分类（主清单 → 该图自己的清单 → 未知）</td><td>开始分解</td></tr>
+              <tr><td><code>PluTablePageLocator</code></td><td>定位拾い出し表所在页码 / 区域</td><td>开始分解 / <code>S0C</code></td></tr>
+              <tr><td><code>AiPartAnalyzer</code> <span class="tag t-risk">停用</span></td><td>旧 AI 分析核心（提示词 + 回复解析，生成部品名 / 部材名）</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
+    <details open>
+      <summary>6.4 数据层（<code>Services\*Repository.cs</code>）</summary>
+      <div class="inner">
+        <div class="tw">
+          <table>
+            <thead><tr><th style="width:250px">类</th><th style="width:210px">对应库</th><th>职责</th></tr></thead>
+            <tbody>
+              <tr><td><code>PartBasicInfo</code>（模型）</td><td>—</td><td>「部品基本信息」的一行，与工作库表列一一对应：<code>DrawingNo</code> / <code>Page</code> / <code>Number</code> / <code>PartName</code> / <code>MemberName</code>（部材名）/ <code>PartDrawingNo</code> / <code>FrameKind</code>（枠区分）/ <code>Quantity</code> / <code>BasicSize</code> / <code>CutSize</code> / <code>PartCode</code> / <code>HeightMin</code>・<code>HeightMax</code> / <code>WidthMin</code>・<code>WidthMax</code> / <code>UsageKind</code> / <code>SpecialNote</code> / <code>VerifyStatus</code> / <code>Remark</code> / <code>SourceKind</code>・<code>SourceTag</code>・<code>SourceFile</code> / <code>PdfFile</code> / <code>LoginTime</code>。另有遗留字段 <code>MemberNameAiSuggestion</code>（部材名 AI 推荐，机能已停用，画面不再表示）</td></tr>
+              <tr><td><code>PartBasicInfoRepository</code></td><td>工作库 SQLite<br><code>AiAppData\MSIF_Parts.db</code></td><td>建表 / 列迁移 / 按 <code>図番</code> 整批替换 / 查询 / 唯一键约束</td></tr>
+              <tr><td><code>MemberPartRepository</code></td><td>本机 SQLite</td><td>部材・部品主档的读写</td></tr>
+              <tr><td><code>MemberPartCatalog</code></td><td>（基于上者）</td><td>部材名 / 部品名候选，供画面下拉与补全</td></tr>
+              <tr><td><code>LocalBuhinBuzaiMappingRepository</code></td><td>本机 SQLite</td><td>部材↔部品 mapping 的本地缓存</td></tr>
+              <tr><td><code>BuhinBuzaiMappingRepository</code></td><td>SQL Server <code>MSIF</code></td><td>mapping 正式表（保存时同步）</td></tr>
+              <tr><td><code>MemberNameReplacementRepository</code></td><td>SQL Server <code>genpin</code></td><td>部材名置换表的读取 / 更新</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
+    <details open>
+      <summary>6.5 基础设施层（<code>Services\</code>，与业务无关的工具类）</summary>
+      <div class="inner">
+        <div class="tw">
+          <table>
+            <thead><tr><th style="width:280px">类</th><th>职责</th></tr></thead>
+            <tbody>
+              <tr><td><code>PdfTextExtractor</code></td><td>用 PdfPig 逐页抽文字、坐标、字号（<code>xy.txt</code> 的来源）</td></tr>
+              <tr><td><code>PdfLayoutAnalyzer</code></td><td>版面分析：行 / 列 / 表格候选（<code>table.txt</code> 等）</td></tr>
+              <tr><td><code>PdfTextSelection</code></td><td>文字选区 / 命中判定</td></tr>
+              <tr><td><b>pdfium</b>（PdfiumViewer）</td><td>PDF / 位图渲染给预览画面（x64 原生库，启动时自检）</td></tr>
+              <tr><td><code>ExcelSheetDumper</code></td><td>把 xlsx 整表原文 dump 成文本，供 AI 阅读（不依赖分解产物）</td></tr>
+              <tr><td><code>ExcelFileCatalog</code></td><td>列目录里的 Excel 文件（含 <code>.xls</code> / <code>.xlsm</code>），按文件名第 5 位筛特注品</td></tr>
+              <tr><td><code>XlsxImageCatalog</code></td><td>读 xlsx 内嵌图片</td></tr>
+              <tr><td><code>XlsxSheetWriter</code></td><td>写 xlsx（部品基本信息导出等），必要时启动本机 Excel 打开</td></tr>
+              <tr><td><code>AiSettingsStore</code> + <code>AiApiOptions</code></td><td>AI 设置的读写；地址 / 模型 / 密钥 / 提供方 / 超时</td></tr>
+              <tr><td><code>ChatCompletionClient</code></td><td>OpenAI 兼容 <code>/chat/completions</code>：重试、超时、Token 统计</td></tr>
+              <tr><td><code>ClaudeCodeCliClient</code></td><td>本机 <code>claude -p</code>：提示词走 stdin、系统提示词走临时文件</td></tr>
+              <tr><td><code>AiPromptStore</code> / <code>TzJsonMaintainPromptStore</code> / <code>SpecialProductPromptStore</code></td><td>提示词外置（<code>Prompts\*.Prompt.txt</code>）+ exe 内置兜底；运行时可改不改代码</td></tr>
+              <tr><td><code>AiPartResponseParser</code></td><td>解析 AI 回复（JSON / 表格文本 → 行对象），容错各种返回格式</td></tr>
+              <tr><td><code>UiText</code> / <code>UiText.Japanese</code></td><td>中日双语词典：代码里写中文，日语缺条目时退回中文</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section class="card" id="s7">
+  <h2><span class="no">7</span>画面一览<span class="sub">谁打开、能做什么、背后是谁</span></h2>
+  <div class="pad">
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:180px">画面</th><th style="width:200px">打开方式</th><th>主要操作</th><th style="width:240px">背后的服务</th></tr></thead>
+        <tbody>
+          <tr><td><b>主画面</b><br><code>Form1</code></td><td>程序启动</td><td>选图纸文件夹、【开始分解】、【CMD 分析】、【AI 分析】、看运行日志 / 分类结果、切语言</td><td>③ 编排层全部（<code>PdfSplitService</code> / <code>CmdPartAnalysisService</code> / <code>SpecialProductQuantityAdvisor</code>）</td></tr>
+          <tr><td>PDF 预览<br><code>PdfPreviewForm</code></td><td>选中分类行 / 【预览】按钮</td><td>翻页、放大缩小、适合宽度 / 页面、1:1、外部程序打开</td><td>pdfium 渲染</td></tr>
+          <tr><td>PDF 预览 帮助</td><td>预览画面里点【帮助】</td><td>看按钮作用与快捷键</td><td>—（纯静态说明）</td></tr>
+          <tr><td>部品信息<br><code>PartBasicInfoForm</code></td><td>双击分类一览的行</td><td>查看 / 编辑单元格、部材名选择、保存、导出 Excel</td><td><code>PartBasicInfoRepository</code> + <code>MemberPartCatalog</code> + <code>XlsxSheetWriter</code></td></tr>
+          <tr><td>部材名选择<br><code>MemberNamePickerForm</code></td><td>部品信息里点部材名单元格</td><td>搜索并选部材名</td><td><code>MemberPartCatalog</code></td></tr>
+          <tr><td>部品名候选<br><code>PartNameCandidatePopup</code></td><td>编辑部品名时自动弹出</td><td>点选候选填入</td><td><code>PartBasicInfoForm.PartNameCandidates</code></td></tr>
+          <tr><td>AI 设置<br><code>AiSettingsForm</code></td><td>菜单 / 未配置时提示</td><td>填提供方、地址、模型、密钥</td><td><code>AiSettingsStore</code></td></tr>
+          <tr><td>部材名置换<br><code>MemberNameReplacementForm</code></td><td>菜单</td><td>编辑置换表条目</td><td><code>MemberNameReplacementRepository</code></td></tr>
+          <tr><td>连接设置<br><code>MemberMappingDbSettingsForm</code></td><td>菜单</td><td>填 mapping / 置换表 的 SQL Server 连接串</td><td>各 <code>*Repository</code> 的连接来源</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s8">
+  <h2><span class="no">8</span>关键设计约束<span class="sub">改代码前先确认这几条</span></h2>
+  <div class="pad">
+    <div class="note" style="margin-top:0">每一条都对应一处「改错了会坏数据 / 坏现场」的地方。</div>
+    <div class="rules">
+      <div class="rule">
+        <b><span class="rno">1</span>一个图纸文件夹一份 SQLite</b>
+        工作库固定在 <code>&lt;PDF 文件夹&gt;\AiAppData\MSIF_Parts.db</code>；只有主档（部材部品 / mapping / 置换表 / 部品マスタ）才放本机或 SQL Server。别把主档写进工作库，反之亦然。
+      </div>
+      <div class="rule">
+        <b><span class="rno">2</span>按図番整批替换，不是增量追加</b>
+        重跑同一步 = 先删该 <code>図番</code> 的行再写新行。所以重跑安全，也所以<b>不要</b>在这里做「保留人工修改」—— 人工修改会被下一次重跑覆盖，这是设计如此。
+      </div>
+      <div class="rule">
+        <b><span class="rno">3</span>唯一键冲突 = 跳过 + 警告</b>
+        撞唯一键（図番 / 页 / 番号 / 部品コード 等）的行<b>不覆盖</b>，记警告继续。加列或改键前先想清楚会不会让现有数据「静默消失」。
+      </div>
+      <div class="rule">
+        <b><span class="rno">4</span>外部程序只通过文件交接</b>
+        <code>CadPartSplitter.exe</code> 与本工具不共享内存、不互相引用，只交换 <code>AiAppData\</code> 下的文件。所以 csv / json 的<b>文件名与列序就是接口</b>。
+      </div>
+      <div class="rule">
+        <b><span class="rno">5</span>AI 只在必要处出现</b>
+        <code>S1</code>〜<code>S6</code> 完全不调 AI；用 AI 的只有 <code>S0M</code>、<code>S0C</code> 的 AI 补足与【AI 分析】。没密钥时这些步骤只提示并跳过，其余照常跑完。
+      </div>
+      <div class="rule">
+        <b><span class="rno">6</span>提示词外置</b>
+        提示词放 <code>Prompts\*.Prompt.txt</code>，改完即生效（不必重编译）；exe 内保留内置兜底，文件缺失也能跑。
+      </div>
+      <div class="rule">
+        <b><span class="rno">7</span>失败非致命、不回滚</b>
+        单步失败只写日志并继续下一步；不因为一步失败就删已写入的数据。所以看日志比看「成功 / 失败」两个状态更重要。
+      </div>
+      <div class="rule">
+        <b><span class="rno">8</span>双语零破坏</b>
+        新增界面文字一律在代码里写中文，再到 <code>UiText.Japanese</code> 补日语；<b>缺日语条目 = 显示中文</b>，不会崩、不会显示 key。
+      </div>
+      <div class="rule">
+        <b><span class="rno">9</span>窗口复用</b>
+        预览 / 部品信息等画面按需打开并复用同一实例，不重复 <code>new</code>（否则会出现多个窗口、事件重复绑定）。<code>WindowLayoutHelper</code> 统一套尺寸。
+      </div>
+      <div class="rule">
+        <b><span class="rno">10</span>中间文件即契约</b>
+        <code>01_アッセンブリ図_部品機能情報.csv</code> / <code>02_要領図_部品機能情報.csv</code> / <code>parts_info.json</code> / <code>特注品.csv</code> 的<b>文件名、列序、字段名</b>改动前，先确认外部程序与旧数据能接受。
+      </div>
+      <div class="rule">
+        <b><span class="rno">11</span>部品コード R/L：显示拆、保存合</b>
+        画面按 <code>PartCodePairSplitter</code> 拆成两条便于编辑，保存时合回一行。<b>只在画面上拆</b>，DB 里仍是原始代码。
+      </div>
+      <div class="rule warn">
+        <b><span class="rno">12</span>新增 / 移动 .cs 必须登记 csproj</b>
+        旧式工程不会自动包含文件：改完要手工在 <code>MSIFAITOOLS.csproj</code> 加 <code>&lt;Compile Include="Services\Xxx.cs" /&gt;</code>，否则「本机能编译、别人拉下来编译不过」。
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s9">
+  <h2><span class="no">9</span>外部系统接口<span class="sub">连什么、怎么连、连不上会怎样</span></h2>
+  <div class="pad">
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:190px">外部对象</th><th style="width:170px">接口方式</th><th style="width:230px">端点 / 位置</th><th style="width:120px">认证</th><th>连不上 / 缺失时</th></tr></thead>
+        <tbody>
+          <tr><td><code>CadPartSplitter.exe</code></td><td>子进程</td><td>程序目录（<code>CadSplit</code> 勾选时调用）</td><td>—</td><td>跳过零件分割；S1 / S3 因缺 csv 各自跳过</td></tr>
+          <tr><td>SQLite 工作库</td><td>ADO.NET（System.Data.SQLite）</td><td><code>&lt;PDF 文件夹&gt;\AiAppData\MSIF_Parts.db</code></td><td>—</td><td>该步失败并写日志；文件损坏可删掉重跑</td></tr>
+          <tr><td>本机 SQLite 主档</td><td>ADO.NET</td><td>本机程序侧</td><td>—</td><td>部材名 / 部品名候选为空，不影响分析</td></tr>
+          <tr><td>SQL Server <code>MSIF</code></td><td>ADO.NET（SQL 认证）</td><td>连接串由【连接设置】保存</td><td>用户名 + 密码</td><td>mapping 同步失败 → 提示，但本机缓存仍生效</td></tr>
+          <tr><td>SQL Server <code>genpin</code></td><td>ADO.NET</td><td>同上</td><td>用户名 + 密码</td><td><code>S6</code> 退回 <code>hiroidashiData\*.xlsx</code>；置换功能不可用</td></tr>
+          <tr><td>AI 云端</td><td>HTTPS <code>POST /chat/completions</code></td><td><code>AiApiOptions</code> 里的地址 / 模型</td><td>Bearer 密钥</td><td>报「未配置 / 调用失败」并跳过该步</td></tr>
+          <tr><td>Claude CLI（本机）</td><td>子进程 <code>claude -p</code></td><td>需本机已登录的 Claude 客户端</td><td>本机登录态</td><td>回退云端或跳过</td></tr>
+          <tr><td>pdfium</td><td>原生 DLL（P/Invoke）</td><td>程序目录 <code>x64</code></td><td>—</td><td>启动自检报错，PDF 预览不可用（分析不受影响）</td></tr>
+          <tr><td>Excel</td><td>文件读写（ExcelDataReader / 自写 xlsx）＋ 可选启动 Excel</td><td>图纸文件夹 / 导出目录</td><td>—</td><td>读失败 → 该文件跳过并记日志</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note">
+      <b>统一原则</b>：外部依赖全部<b>可缺失</b>。<code>S0M</code> / <code>S0C</code> 之外的步骤在没有 AI、没有 SQL Server、没有 <code>CadPartSplitter.exe</code> 的情况下仍能跑出可用结果（只是少了那部分数据）。
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s10">
+  <h2><span class="no">10</span>术语对照<span class="sub">现场日语 ↔ 中文说法</span></h2>
+  <div class="pad">
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:220px">日语（现场用语）</th><th style="width:180px">中文说法</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>図番</td><td>图号 / 图纸编号</td><td>DB 里按它分组、按它整批替换</td></tr>
+          <tr><td>部品コード</td><td>部品代码</td><td><code>MEA□429</code> 这种写法；<code>R/L</code> 成对时画面上拆两条</td></tr>
+          <tr><td>部材名</td><td>构件名（型材名）</td><td>来自部材主档；有置换表可批量替换</td></tr>
+          <tr><td>部品名</td><td>零件名</td><td>图上读到的名称 + <code>S2</code> 拆条追加的方位词</td></tr>
+          <tr><td>枠区分</td><td>框区分（结构部位）</td><td><code>FrameKind</code> 列</td></tr>
+          <tr><td>使い分け</td><td>用法区分</td><td>同规格多件时按顺序区分（<code>S6</code> 填）</td></tr>
+          <tr><td>拾い出し表</td><td>明细表 / 部品表</td><td>图上那张部品清单；对应 <code>plu_*</code> 系列文件</td></tr>
+          <tr><td>員数</td><td>数量（每装配用量）</td><td>对应 <code>Quantity</code></td></tr>
+          <tr><td>基本尺寸 / 切割尺寸</td><td>基本尺寸 / 切割尺寸</td><td><code>BasicSize</code> / <code>CutSize</code></td></tr>
+          <tr><td>特注品 / 特注寸法</td><td>客户特注件 / 特注尺寸</td><td>文件名第 5 位是 <code>Z</code> 的 xlsx</td></tr>
+          <tr><td>アッセンブリ図</td><td>装配图</td><td>CMD 分析第 2〜6 步只处理这一类</td></tr>
+          <tr><td>要領図</td><td>要领图（安装示意）</td><td><code>S3</code> 把它的部品挂到装配图名下</td></tr>
+          <tr><td>基本図 / 加工図</td><td>基本图 / 加工图</td><td>只参与分类，不做部品入库</td></tr>
+          <tr><td>圈号（callout）</td><td>圈号</td><td>图上带圈数字标注，<code>S2</code> 按它判位置拆条</td></tr>
+          <tr><td>品種</td><td>品种 / 型号类别</td><td><code>S4</code> 用它把特注品挂到对应装配图</td></tr>
+          <tr><td>正規化</td><td>规范化</td><td>部品コード 的颜色 / 符号统一写法（<code>S5</code>）</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s11">
+  <h2><span class="no">11</span>相关文档<span class="sub">细则看这些</span></h2>
+  <div class="pad">
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:340px">文档</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td><code>アーキテクチャ図.md</code></td><td>本文件的 Markdown 版（同内容，含纯文本分层图）</td></tr>
+          <tr><td><code>变更履历.md</code></td><td>对外可见的功能 / 界面变更历史</td></tr>
+          <tr><td><code>AI分析_功能说明.md</code></td><td>【AI 分析】= 特注品数量设定的完整细则（历史章节有部材名 AI 推荐的存档）</td></tr>
+          <tr><td><code>部品基本信息_功能说明.md</code></td><td>部品基本信息画面的列、补值、保存、导出细则</td></tr>
+          <tr><td><code>docs\分割原理.md</code></td><td>分解（PDF → txt / csv / json）的原理</td></tr>
+          <tr><td><code>docs\CMD分析_步骤命名.md</code> / <code>docs\CMD分析_功能概要.md</code></td><td>步骤命名规则与功能概要</td></tr>
+          <tr><td><code>Prompts\*.Prompt.txt</code></td><td>AI 提示词原文（运行时可改）</td></tr>
+          <tr><td><code>docs\交付给别人_检查清单.md</code> / <code>docs\病毒误报_对策.md</code> / <code>docs\代码签名_IT申请.md</code></td><td>交付、打包、签名相关</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="s12">
+  <h2><span class="no">12</span>改动时看哪里<span class="sub">维护指引</span></h2>
+  <div class="pad">
+    <div class="tw">
+      <table>
+        <thead><tr><th style="width:250px">想改的东西</th><th>需要同步的位置</th></tr></thead>
+        <tbody>
+          <tr><td>加 / 改一个 CMD 分析步骤</td><td><code>CmdAnalysisStep.cs</code>（步骤名与顺序的唯一定义处）→ 新规则类 → <code>CmdPartAnalysisService</code> 编排 → 界面子按钮（<code>CmdAnalysisStepKind</code>）→ 本文件第 4.3 节 → <code>变更履历.md</code></td></tr>
+          <tr><td>改「部品基本信息」的列</td><td><code>PartBasicInfo.cs</code>（模型）→ <code>PartBasicInfoRepository</code>（建表 / 迁移）→ <code>PartBasicInfoForm</code>（表格列）→ <code>XlsxSheetWriter</code>（导出）</td></tr>
+          <tr><td>加一个新的外部主档 / 数据库</td><td>新 <code>*Repository</code> + <code>*Catalog</code> → 设置画面（连接串）→ 在保存 / 对应步骤里调用 → 本文件第 5.2 / 6.4 节</td></tr>
+          <tr><td>改 AI 提示词</td><td><code>Prompts\*.Prompt.txt</code>（改完即生效；同步 exe 内置兜底资源）</td></tr>
+          <tr><td>加界面文字</td><td>代码里写中文 + <code>UiText.Japanese.cs</code> 补日语（不补也能跑）</td></tr>
+          <tr><td><b>新增 / 移动 .cs 文件</b></td><td><b>必须手工登记 <code>MSIFAITOOLS.csproj</code> 的 <code>&lt;Compile Include&gt;</code></b>（旧式工程不会自动包含）；再更新本文件第 6 章</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note">
+      <b>本文件的维护原则</b>：只写「结构」与「为什么这样分层」，不重复各文件里的业务细则；
+      业务细则以源码头部注释和对应的《…功能说明.md》为准。<br>
+      文件清单以 <code>MSIFAITOOLS.csproj</code> 的 <code>&lt;Compile Include&gt;</code> 为全集 —— 新加的文件没登记，就不在架构里。
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p><b>MSIF AI TOOLS アーキテクチャ図（HTML 版）</b> —— 与同目录的 <code>アーキテクチャ図.md</code> 同内容，纯静态单文件：不依赖网络、不加载任何 CDN，双击即开。</p>
+  <p>依据 = <code>MSIFAITOOLS.csproj</code> 的文件清单 + 各 <code>.cs</code> 头部注释。业务细则请看源码注释与对应的《…功能说明.md》，本文件只画结构。</p>
+  <p>用法：右上角搜索框可按类名 / 文件名 / 步骤过滤；<code>Ctrl + P</code> 可直接打印（会自动展开全部折叠内容、去掉导航）。</p>
+</footer>
+
+<button id="top" title="回到顶部">↑</button>
+
+<script>
+(function () {
+  var q = document.getElementById('q');
+  var clearBtn = document.getElementById('qClear');
+  var sel = '.n,.step,.rule,.fbox,tbody tr';
+
+  function filter() {
+    var kw = (q.value || '').trim().toLowerCase();
+    var els = document.querySelectorAll(sel);
+    for (var i = 0; i < els.length; i++) {
+      if (!kw) { els[i].classList.remove('hidden'); continue; }
+      var hit = els[i].textContent.toLowerCase().indexOf(kw) !== -1;
+      els[i].classList.toggle('hidden', !hit);
+    }
+    if (!kw) return;
+    var ds = document.querySelectorAll('details');
+    for (var j = 0; j < ds.length; j++) {
+      var inner = ds[j].querySelectorAll(sel);
+      var anyVisible = false;
+      for (var k = 0; k < inner.length; k++) {
+        if (!inner[k].classList.contains('hidden')) { anyVisible = true; break; }
+      }
+      if (anyVisible) { ds[j].open = true; }
+    }
+  }
+
+  if (q) { q.addEventListener('input', filter); }
+  if (clearBtn) {
+    clearBtn.addEventListener('click', function () {
+      q.value = ''; filter(); q.focus();
+    });
+  }
+
+  var top = document.getElementById('top');
+  window.addEventListener('scroll', function () {
+    top.classList.toggle('show', window.scrollY > 400);
+  });
+  top.addEventListener('click', function () {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  var openAll = document.getElementById('openAll');
+  var closeAll = document.getElementById('closeAll');
+  if (openAll) {
+    openAll.addEventListener('click', function () {
+      document.querySelectorAll('details').forEach(function (d) { d.open = true; });
+    });
+  }
+  if (closeAll) {
+    closeAll.addEventListener('click', function () {
+      document.querySelectorAll('details').forEach(function (d) { d.open = false; });
+    });
+  }
+})();
+</script>
+</body>
+</html>

@@ -17,6 +17,12 @@ namespace MSIFAITOOLS.Services
     /// </para>
     ///
     /// <para>
+    /// <b>另一个用途</b>：部品基本信息画面的一览里<b>「部品名」有、「部品コード」为空</b>的行，
+    /// 按部品名 查<b>部品CD</b>（<see cref="GetBuhinCdsByBuhinName"/>）自动补到画面上，
+    /// 并把该单元格标成红色（自动取得的值，需要人工确认）。
+    /// </para>
+    ///
+    /// <para>
     /// <b>读取时机</b>：部品基本信息画面打开时（<see cref="MSIFAITOOLS.PartBasicInfoForm"/> 的
     /// <c>PreloadMemberNamePickerData</c> → <see cref="EnsurePreloaded"/>）整表读进内存；
     /// 【保存】把这张表更新成功后（<see cref="BuhinBuzaiMappingRepository.Register(IEnumerable{PartBasicInfo}, out bool)"/>）
@@ -37,8 +43,8 @@ namespace MSIFAITOOLS.Services
     ///
     /// <para>
     /// <b>重复行</b>：表的主键是三列（<c>BuhinName</c> + <c>BuzaiName</c> + <c>BuhinCd</c>），
-    /// 同一个「部品名 + 部材名」按不同的部品CD 会有好几行；建索引时按部材名<b>去重</b>
-    /// （<see cref="AddName"/>），所以推荐项里不会出现重复的部材名。
+    /// 同一个「部品名 + 部材名」按不同的部品CD 会有好几行；建索引时按值<b>去重</b>
+    /// （<see cref="AddValue"/>），所以推荐项 / 部品CD 候选里不会出现重复的值。
     /// </para>
     /// </summary>
     internal static class BuhinBuzaiMappingCatalog
@@ -56,6 +62,17 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>部品名（<c>BuhinName</c> 规整后）→ 部材名 一览（同一个部品名 也可以对应多个部材名）。</summary>
         private static Dictionary<string, List<string>> _byBuhinName =
+            new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 部品名（<c>BuhinName</c> 规整后）→ <b>部品CD（<c>BuhinCd</c>）</b>一览
+        /// （同一个部品名 按不同的部材名 也可以对应多个部品CD）。
+        /// 用途：部品基本信息画面上一览里有「部品名」但「部品コード」为空时，
+        /// 按部品名 把部品CD 补到画面上（<see cref="MSIFAITOOLS.PartBasicInfoForm"/> 的
+        /// <c>ApplyPartCodeGuess</c> → <see cref="GetBuhinCdsByBuhinName"/>）。
+        /// 空串（画面上没填部品コード 的行）不进索引。
+        /// </summary>
+        private static Dictionary<string, List<string>> _buhinCdsByBuhinName =
             new Dictionary<string, List<string>>(StringComparer.Ordinal);
 
         /// <summary>表里的全部部材名（去重、按文字排序；「选择部材名」窗口的候补一览用）。</summary>
@@ -195,7 +212,7 @@ namespace MSIFAITOOLS.Services
         /// <returns>部材名（复制出来的新列表，调用方可以随便改）；没有时为空列表。</returns>
         public static IList<string> GetBuzaiNamesByBuhinCd(string buhinCd)
         {
-            return GetNames(_byBuhinCd, buhinCd);
+            return GetValues(_byBuhinCd, buhinCd);
         }
 
         /// <summary>
@@ -206,7 +223,24 @@ namespace MSIFAITOOLS.Services
         /// <returns>部材名（复制出来的新列表，调用方可以随便改）；没有时为空列表。</returns>
         public static IList<string> GetBuzaiNamesByBuhinName(string buhinName)
         {
-            return GetNames(_byBuhinName, buhinName);
+            return GetValues(_byBuhinName, buhinName);
+        }
+
+        /// <summary>
+        /// 按<b>部品名</b>（<c>BuhinName</c>）查<b>部品CD</b>（<c>BuhinCd</c>）一览（<b>只查内存</b>）。
+        /// <para>
+        /// 用途：部品基本信息画面的明细一览里<b>有部品名、没有部品コード</b>的行，
+        /// 按部品名 从这张表把部品CD 补到画面上（单元格标红 = 自动取得的值，需要人工确认）。
+        /// 同一个部品名 按不同的部材名 可能对应多个部品CD —— 顺序 = 读表顺序，
+        /// 调用方多个时取<b>第 1 个</b>填（见 <see cref="MSIFAITOOLS.PartBasicInfoForm"/> 的 <c>ApplyPartCodeGuess</c>）。
+        /// </para>
+        /// 比较不分全角 / 半角、忽略空白（<see cref="MemberPartCatalogLoader.NormalizeKey"/>）。
+        /// </summary>
+        /// <param name="buhinName">画面上的「部品名」（可为 <c>null</c> / 空）。</param>
+        /// <returns>部品CD（复制出来的新列表，已去重、不含空串）；没有时为空列表。</returns>
+        public static IList<string> GetBuhinCdsByBuhinName(string buhinName)
+        {
+            return GetValues(_buhinCdsByBuhinName, buhinName);
         }
 
         /// <summary>
@@ -267,7 +301,8 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
-        /// 读 SQL Server 表 <c>DL_BuhinBuzaiMapping</c>，建好两份索引（部品CD / 部品名 → 部材名）。
+        /// 读 SQL Server 表 <c>DL_BuhinBuzaiMapping</c>，建好三份索引
+        /// （部品CD / 部品名 → 部材名，部品名 → 部品CD）。
         /// 读成功时顺便把整表镜像到<b>本机表</b>（同一个 SQLite 库里的 <c>DL_BuhinBuzaiMapping</c>）；
         /// 读失败时改用本机表兜底（<see cref="IsLocalFallback"/> = true）。
         /// 两边都失败只记 <see cref="LastError"/> / <see cref="LocalError"/>，索引置空
@@ -284,6 +319,9 @@ namespace MSIFAITOOLS.Services
             Dictionary<string, List<string>> byBuhinCd =
                 new Dictionary<string, List<string>>(StringComparer.Ordinal);
             Dictionary<string, List<string>> byBuhinName =
+                new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            // 部品名 → 部品CD（部品基本信息画面「部品コード」为空时按部品名 自动补编码用）
+            Dictionary<string, List<string>> buhinCdsByBuhinName =
                 new Dictionary<string, List<string>>(StringComparer.Ordinal);
             List<string> buzaiNames = new List<string>();
             string target = BuhinBuzaiMappingRepository.ResolveTargetDescription(effective);
@@ -306,7 +344,7 @@ namespace MSIFAITOOLS.Services
                     {
                         count++;
 
-                        AddEntry(byBuhinCd, byBuhinName, buzaiNames, entry);
+                        AddEntry(byBuhinCd, byBuhinName, buhinCdsByBuhinName, buzaiNames, entry);
                     }
 
                     // 读成功 → 整表镜像到本机表（SQL Server 连不上时用它兜底）；
@@ -327,7 +365,7 @@ namespace MSIFAITOOLS.Services
 
                         foreach (BuhinBuzaiMappingEntry entry in localEntries)
                         {
-                            AddEntry(byBuhinCd, byBuhinName, buzaiNames, entry);
+                            AddEntry(byBuhinCd, byBuhinName, buhinCdsByBuhinName, buzaiNames, entry);
                         }
 
                         count = localEntries.Count;
@@ -355,6 +393,7 @@ namespace MSIFAITOOLS.Services
             _localDescription = localDescription;
             _byBuhinCd = byBuhinCd;
             _byBuhinName = byBuhinName;
+            _buhinCdsByBuhinName = buhinCdsByBuhinName;
             _buzaiNames = buzaiNames;
             _entryCount = count;
             _loadedFromLocal = fromLocal;
@@ -363,13 +402,16 @@ namespace MSIFAITOOLS.Services
             return _loaded;
         }
 
-        /// <summary>往索引里加一条（键规整后为空时跳过；部材名 重复时不重复加）。</summary>
-        /// <param name="index">索引（部品CD / 部品名 → 部材名）。</param>
+        /// <summary>
+        /// 往索引里加一条「键 → 值」（键规整后为空时跳过；值 重复时不重复加）。
+        /// 值 = 部材名（<c>BuzaiName</c>）或 部品CD（<c>BuhinCd</c>），两种索引共用这套逻辑。
+        /// </summary>
+        /// <param name="index">索引（部品CD / 部品名 → 部材名，或 部品名 → 部品CD）。</param>
         /// <param name="key">部品CD / 部品名（可为 <c>null</c> / 空）。</param>
-        /// <param name="buzaiName">部材名（<c>null</c> / 空时跳过）。</param>
-        private static void AddName(Dictionary<string, List<string>> index, string key, string buzaiName)
+        /// <param name="value">部材名 / 部品CD（<c>null</c> / 空时跳过）。</param>
+        private static void AddValue(Dictionary<string, List<string>> index, string key, string value)
         {
-            string name = (buzaiName ?? string.Empty).Trim();
+            string name = (value ?? string.Empty).Trim();
             string normalizedKey = MemberPartCatalogLoader.NormalizeKey(key);
 
             if (name.Length == 0 || normalizedKey.Length == 0)
@@ -392,15 +434,17 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
-        /// 把一条 mapping（部品名 / 部材名 / 部品CD）加进两份索引和「全部部材名」一览。
+        /// 把一条 mapping（部品名 / 部材名 / 部品CD）加进三份索引和「全部部材名」一览。
         /// 服务器整表读进来 / 本机表兜底读进来都走这里，保证两条来源建出来的缓存完全一样。
         /// </summary>
         /// <param name="byBuhinCd">部品CD → 部材名。</param>
         /// <param name="byBuhinName">部品名 → 部材名。</param>
+        /// <param name="buhinCdsByBuhinName">部品名 → 部品CD（部品基本信息画面补「部品コード」用）。</param>
         /// <param name="buzaiNames">全部部材名（去重，保持读到的顺序）。</param>
         /// <param name="entry">一条 mapping（<c>null</c> 时跳过）。</param>
         private static void AddEntry(Dictionary<string, List<string>> byBuhinCd,
-            Dictionary<string, List<string>> byBuhinName, List<string> buzaiNames,
+            Dictionary<string, List<string>> byBuhinName,
+            Dictionary<string, List<string>> buhinCdsByBuhinName, List<string> buzaiNames,
             BuhinBuzaiMappingEntry entry)
         {
             if (entry == null)
@@ -408,8 +452,10 @@ namespace MSIFAITOOLS.Services
                 return;
             }
 
-            AddName(byBuhinCd, entry.BuhinCd, entry.BuzaiName);
-            AddName(byBuhinName, entry.BuhinName, entry.BuzaiName);
+            AddValue(byBuhinCd, entry.BuhinCd, entry.BuzaiName);
+            AddValue(byBuhinName, entry.BuhinName, entry.BuzaiName);
+            // 部品CD 为空串的行（画面上没填部品コード 时登录的）不进索引：那不能当候选值用
+            AddValue(buhinCdsByBuhinName, entry.BuhinName, entry.BuhinCd);
 
             if (!buzaiNames.Contains(entry.BuzaiName))
             {
@@ -417,10 +463,10 @@ namespace MSIFAITOOLS.Services
             }
         }
 
-        /// <summary>按规整后的键从索引里取部材名（返回复制出来的新列表）。</summary>
-        /// <param name="index">索引（部品CD / 部品名 → 部材名）。</param>
+        /// <summary>按规整后的键从索引里取值 一览（部材名 / 部品CD；返回复制出来的新列表）。</summary>
+        /// <param name="index">索引（部品CD / 部品名 → 部材名，或 部品名 → 部品CD）。</param>
         /// <param name="value">部品CD / 部品名（可为 <c>null</c> / 空）。</param>
-        private static IList<string> GetNames(Dictionary<string, List<string>> index, string value)
+        private static IList<string> GetValues(Dictionary<string, List<string>> index, string value)
         {
             string key = MemberPartCatalogLoader.NormalizeKey(value);
 

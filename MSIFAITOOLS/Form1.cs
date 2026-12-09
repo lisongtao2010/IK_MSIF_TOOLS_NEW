@@ -776,12 +776,18 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 【开始分解】的执行结果：【一括执行】据此决定要不要跑后面的步骤。
-        /// 「是否重新分解」选「否」= 读取现有的分解结果并继续，仍算 <c>Success</c>。
         /// </summary>
         private enum SplitRunOutcome
         {
-            /// <summary>分解成功，或按用户选择读入了现有的分解结果（寄存信息）。</summary>
+            /// <summary>分解成功（本次确实执行了分解，结果已刷新）。</summary>
             Success,
+
+            /// <summary>
+            /// 「是否重新分解」选「否」：<b>没有</b>重新分解，只读取了现有的分解结果（寄存信息）。
+            /// 【一括执行】遇到这个结果就<b>直接结束</b>，不再跑【CMD 分析】/【AI 分析】；
+            /// 单独点【开始分解】时用户自己接着点需要的步骤。
+            /// </summary>
+            ExistingResultRead,
 
             /// <summary>前置检查不通过 / 执行异常 / 分解失败。</summary>
             Failed
@@ -797,13 +803,16 @@ namespace MSIFAITOOLS
         /// <para>
         /// 已存在全部分解结果时会询问「是否重新分解」：
         /// 「是」= 重新分解并覆盖现有结果；
-        /// 「否」= 不再分解，直接读取现有的分解结果（寄存信息）并继续 ——
-        /// 【一括执行】接着按顺序跑【CMD 分析】→【AI 分析】，单独点【开始分解】时只把结果还原到画面上。
+        /// 「否」= 不再分解，只读取现有的分解结果（寄存信息）后<b>结束本步骤</b>
+        /// （返回 <see cref="SplitRunOutcome.ExistingResultRead"/>）——
+        /// 【一括执行】遇到它就结束，不再跑【CMD 分析】/【AI 分析】；
+        /// 单独点【开始分解】时只把结果还原到画面上，用户自己接着点需要的步骤。
         /// </para>
         /// </summary>
         /// <param name="showCompletionDialog">是否弹出结束 / 失败对话框。</param>
         /// <returns>
-        /// 分解结果（含读取现有的分解结果）可用返回 <c>Success</c>；
+        /// 真正分解成功返回 <c>Success</c>；
+        /// 用户选择「否」（只读取寄存信息、没有分解）返回 <see cref="SplitRunOutcome.ExistingResultRead"/>；
         /// 前置检查失败 / 执行异常 / 分解失败返回 <c>Failed</c>。
         /// </returns>
         private async Task<SplitRunOutcome> RunSplitAsync(bool showCompletionDialog)
@@ -850,8 +859,8 @@ namespace MSIFAITOOLS
             // 已存在全部分解结果时，先询问是否重新分解（开发调试时避免每次都重新解析 PDF）
             if (PdfSplitService.CountCompletedOutputs(folder, pdfFiles, null) == pdfFiles.Length)
             {
-                // 「否」= 不重新分解，直接读取现有的分解结果（寄存信息）继续：
-                // 一括执行接着按顺序跑【CMD 分析】→【AI 分析】；单独点【开始分解】时只把结果还原到画面。
+                // 「否」= 不重新分解，只读取现有的分解结果（寄存信息），本步骤随即结束：
+                // 一括执行到此为止（不跑【CMD 分析】/【AI 分析】）；单独点【开始分解】时只把结果还原到画面。
                 DialogResult answer = ShowMessage(
                     showCompletionDialog
                         ? UiText.F("该文件夹中已存在全部分解结果（{0} 个 PDF 的 xy / table / plu txt 文件齐全）。\n\n" +
@@ -861,16 +870,17 @@ namespace MSIFAITOOLS
                         : UiText.F("该文件夹中已存在全部分解结果（{0} 个 PDF 的 xy / table / plu txt 文件齐全）。\n\n" +
                                    "是否重新分解？\n\n" +
                                    "「是」= 重新分解并覆盖现有结果\n" +
-                                   "「否」= 不重新分解，读取现有的分解结果（寄存信息），并按顺序继续【CMD 分析】→【AI 分析】",
+                                   "「否」= 不重新分解，只读取现有的分解结果（寄存信息）；本次【一括执行】到此结束（不执行【CMD 分析】/【AI 分析】）",
                             pdfFiles.Length),
                     "确认", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2);
 
                 if (answer != DialogResult.Yes)
                 {
-                    // 读取「寄存信息」= 已经在输出目录里的分解结果 + 分类清单，然后继续后面的步骤
+                    // 读取「寄存信息」= 已经在输出目录里的分解结果 + 分类清单。
+                    // 这里不算「分解成功」（本次没有分解）：一括执行据此直接结束，不再跑【CMD 分析】/【AI 分析】。
                     UseExistingSplitResult(folder, pdfFiles, !showCompletionDialog);
-                    return SplitRunOutcome.Success;
+                    return SplitRunOutcome.ExistingResultRead;
                 }
             }
 
@@ -1023,14 +1033,16 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 读取已有的分解结果（寄存信息，用户对「是否重新分解」选择「否」时调用）：
-        /// 不重新分解，直接还原输出目录与分类列表；一括执行会接着跑后面的步骤，
-        /// 单独点【开始分解】时用户也可以自己接着执行【AI 分析】/【CMD 分析】。
+        /// 不重新分解，只把输出目录与分类列表还原到画面，<b>不会再跑任何分析</b> ——
+        /// 一括执行到此结束（【CMD 分析】/【AI 分析】都不执行），
+        /// 单独点【开始分解】时用户也可以自己接着执行【CMD 分析】/【AI 分析】。
         /// </summary>
         /// <param name="folder">PDF 所在文件夹。</param>
         /// <param name="pdfFiles">该文件夹中的 PDF 文件名（含扩展名）。</param>
         /// <param name="batchRun">
-        /// 是否为一括执行：<c>true</c> = 读完后接着自动执行【CMD 分析】→【AI 分析】；
-        /// <c>false</c> = 只把结果还原到画面（单独点【开始分解】时用）。
+        /// 是否为一括执行（只影响日志 / 状态栏的措辞）：
+        /// <c>true</c> = 一括执行中选了「否」，读完即结束，后面的步骤不跑；
+        /// <c>false</c> = 单独点【开始分解】时用，读完后由用户自己点需要的步骤。
         /// </param>
         private void UseExistingSplitResult(string folder, string[] pdfFiles, bool batchRun)
         {
@@ -1074,12 +1086,12 @@ namespace MSIFAITOOLS
             }
 
             AppendLog(batchRun
-                    ? "现有的分解结果（寄存信息）已读取，一括执行继续：【CMD 分析】→【AI 分析】。"
+                    ? "现有的分解结果（寄存信息）已读取，一括执行到此结束（未执行【CMD 分析】/【AI 分析】）。"
                     : "现有结果已就绪，可直接点击【AI 分析】或【CMD 分析】。",
                 Color.FromArgb(150, 220, 150));
 
             SetStatus(batchRun
-                    ? "已读取现有分解结果（" + pdfFiles.Length + " 个 PDF），继续 CMD 分析"
+                    ? "已读取现有分解结果（" + pdfFiles.Length + " 个 PDF），一括执行结束"
                     : "已使用现有分解结果（" + pdfFiles.Length + " 个 PDF）",
                 Color.FromArgb(46, 125, 50));
             SetProgressText(batchRun ? "读取现有分解结果" : "使用现有分解结果");
@@ -1552,8 +1564,9 @@ namespace MSIFAITOOLS
         /// <para>
         /// 任何一步失败就停下，不再跑后面的步骤 —— 后面的步骤都依赖前一步的产物（分解结果 → CMD 入库 → AI 判定）。
         /// 分解时「是否重新分解」的询问框仍然会弹（那是决定，不是提示）：
-        /// 「是」= 重新分解并覆盖现有结果；
-        /// 「否」= 不重新分解，读取现有的分解结果（寄存信息）后继续跑【CMD 分析】→【AI 分析】。
+        /// 「是」= 重新分解并覆盖现有结果，然后继续跑【CMD 分析】→【AI 分析】；
+        /// 「否」= 不重新分解，<b>只读取现有的分解结果（寄存信息）后一括执行就结束</b>
+        /// （【CMD 分析】/【AI 分析】都不执行，需要时单独点）。
         /// </para>
         /// </summary>
         private async void BtnRunAll_Click(object sender, EventArgs e)
@@ -1586,8 +1599,24 @@ namespace MSIFAITOOLS
                 Color.FromArgb(200, 170, 255));
             SetStatus("一括执行中：开始分解...", Color.FromArgb(230, 126, 34));
 
-            // ① 开始分解（不弹完成框；「是否重新分解」的询问框照常，选「否」= 读取现有的分解结果后继续）
+            // ① 开始分解（不弹完成框；「是否重新分解」的询问框照常）
             SplitRunOutcome splitOutcome = await RunSplitAsync(false);
+
+            // 「否」= 只读取了现有的分解结果（寄存信息）：一括执行到此结束，后面的步骤都不跑
+            if (splitOutcome == SplitRunOutcome.ExistingResultRead)
+            {
+                AppendLog("一括执行结束：只读取了现有的分解结果（寄存信息），未重新分解，也未执行【CMD 分析】/【AI 分析】。",
+                    Color.FromArgb(200, 170, 255));
+                SetStatus("一括执行结束（已读取现有分解结果）", Color.FromArgb(46, 125, 50));
+                SetProgressText("一括执行结束");
+
+                ShowMessage(
+                    UiText.T("已读取现有的分解结果（寄存信息），一括执行到此结束。\n\n" +
+                             "选「否」时不会重新分解，也不会执行【CMD 分析】/【AI 分析】。\n" +
+                             "需要分析时请单独点击【CMD 分析】/【AI 分析】（勾选标题栏的 DEBUG 后显示）。"),
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
             if (splitOutcome != SplitRunOutcome.Success)
             {

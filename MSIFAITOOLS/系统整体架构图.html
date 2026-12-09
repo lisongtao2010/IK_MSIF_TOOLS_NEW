@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSIF AI TOOLS 系统整体架构图（简版）</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:24px 18px 40px;background:#eef2f7;color:#1b2430;
+ font:14px/1.6 "Microsoft YaHei","Meiryo","Yu Gothic",-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;background:#fff;border:1px solid #dbe3ec;border-radius:12px;
+ padding:22px 24px 26px;box-shadow:0 2px 14px rgba(16,24,40,.08)}
+h1{margin:0 0 3px;font-size:20px}
+.sub{margin:0 0 18px;font-size:12.5px;color:#5a6b7f}
+.sub a{color:#2563eb;text-decoration:none}
+.sub a:hover{text-decoration:underline}
+.cols{display:grid;grid-template-columns:1.12fr .88fr;gap:24px;align-items:start}
+.h{font:700 11.5px/1.4 "Microsoft YaHei",sans-serif;color:#5a6b7f;letter-spacing:.6px;margin:0 0 8px}
+/* 主数据流 */
+.flow{display:flex;flex-direction:column}
+.box{border:1px solid #dbe3ec;border-left:5px solid var(--c,#2563eb);border-radius:9px;
+ padding:9px 12px;background:#fcfdff}
+.box .t{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.box .no{font:700 10.5px/1 Consolas,monospace;background:#eef4ff;color:#1d4ed8;border-radius:4px;padding:3px 6px}
+.box b{font-size:13.5px}
+.box>span{display:block;font-size:11.8px;color:#5a6b7f;margin-top:3px;line-height:1.55}
+code{background:#f1f5fb;border:1px solid #e3eaf4;border-radius:3px;padding:0 3px;font-size:.95em;
+ font-family:Consolas,"Courier New",monospace}
+.box code{white-space:nowrap}
+.down{height:15px;margin-left:24px;border-left:2px dashed #b9c7d8;position:relative}
+.down::after{content:"";position:absolute;left:-5px;bottom:0;
+ border:4px solid transparent;border-top-color:#b9c7d8}
+/* 分层 */
+.layers{display:flex;flex-direction:column;gap:5px}
+.ly{display:flex;align-items:center;gap:9px;border:1px solid #dbe3ec;border-radius:7px;
+ padding:6px 9px;background:#fcfdff;font-size:12.5px;border-left:4px solid var(--c)}
+.ly i{font-style:normal;width:16px;height:16px;border-radius:50%;background:var(--c);color:#fff;
+ font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.ly em{font-style:normal;color:#8595a8;font-size:11px;margin-left:auto;text-align:right;max-width:62%}
+.tip{margin:9px 0 0;font-size:11.3px;color:#8595a8;line-height:1.5}
+/* 旁路支撑 */
+.sup{display:grid;gap:6px;margin-top:2px}
+.sp{border:1px dashed #c8d5e4;border-radius:7px;padding:7px 10px;font-size:11.6px;color:#5a6b7f;
+ background:#fafcff;line-height:1.5}
+.sp b{display:block;color:#334c66;font-size:11.9px;margin-bottom:1px}
+/* 底部三条 */
+.hr{height:1px;background:#e7edf5;margin:20px 0 14px}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.note{border:1px solid #dbe3ec;border-top:3px solid #2563eb;border-radius:8px;padding:8px 11px;
+ font-size:11.6px;color:#5a6b7f;line-height:1.5}
+.note b{display:block;color:#1b2430;font-size:12.4px;margin-bottom:2px}
+@media (max-width:860px){
+ .cols{grid-template-columns:1fr}
+ .notes{grid-template-columns:1fr}
+ .ly em{display:none}
+}
+@media print{
+ @page{size:A4 landscape;margin:8mm}
+ body{background:#fff;padding:0;font-size:10.5px}
+ .wrap{border:0;box-shadow:none;padding:0;max-width:none;border-radius:0}
+ .down{height:10px}
+ .box,.ly,.sp,.note{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MSIF AI TOOLS 系统整体架构</h1>
+  <p class="sub">图纸 PDF → 部品明细 → SQLite → 人工确认 → Excel / 主档　｜　WinForms / .NET Framework 4.8 / x64　｜　相关：<a href="应用软件架构图.html">应用软件架构图</a> · <a href="基础设施架构图.html">基础设施架构图</a> · <a href="アーキテクチャ図.html">详细版</a></p>
+
+  <div class="cols">
+    <div>
+      <p class="h">主数据流（点一个按钮走完一段）</p>
+      <div class="flow">
+        <div class="box" style="--c:#b45309">
+          <div class="t"><span class="no">IN</span><b>图纸文件夹</b></div>
+          <span>第一层 <code>*.pdf</code>；同层 <code>*.xlsx</code>（文件名第 5 位 <code>Z</code> = 特注品）</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#0ea5e9">
+          <div class="t"><span class="no">①</span><b>【开始分解】</b></div>
+          <span><code>CadPartSplitter.exe</code>（可选零件分割）→ <code>PdfSplitService</code> 抽文字 / 表格 / 坐标 → <code>PdfClassifier</code> 读分类清单 → <code>AiAppData\</code> 中间文件 + <code>parts_info.json</code></span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#8b5cf6">
+          <div class="t"><span class="no">②</span><b>【CMD 分析】／【AI 分析】</b></div>
+          <span>CMD：<code>S0M</code> → <code>S0C</code> → <code>S1</code>〜<code>S6</code>（规则为主，AI 只补 S0M / S0C）；AI 分析：特注品的「数量」设定</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#10b981">
+          <div class="t"><span class="no">③</span><b>SQLite 工作库</b></div>
+          <span><code>&lt;PDF 文件夹&gt;\AiAppData\MSIF_Parts.db</code> 的部品基本信息表（按 <code>図番</code> 整批替换）</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#2563eb">
+          <div class="t"><span class="no">④</span><b>【部品信息】画面</b></div>
+          <span>边看 PDF 边改：部材名 / 部品コード / 数量 / 使い分け → 保存回 SQLite</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#b45309">
+          <div class="t"><span class="no">OUT</span><b>Excel ／ 主档</b></div>
+          <span><code>XlsxSheetWriter</code> 导出 xlsx；部材部品・mapping・置换表写 SQL Server</span>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="h">分层（依赖只向下）</p>
+      <div class="layers">
+        <div class="ly" style="--c:#0ea5e9"><i>1</i>入口<em>Program.Main</em></div>
+        <div class="ly" style="--c:#3b82f6"><i>2</i>画面<em>Form1 / 预览 / 部品信息</em></div>
+        <div class="ly" style="--c:#8b5cf6"><i>3</i>编排<em>PdfSplitService ・ CmdPartAnalysisService</em></div>
+        <div class="ly" style="--c:#db2777"><i>4</i>规则<em>S0M・S0C・S1〜S6</em></div>
+        <div class="ly" style="--c:#10b981"><i>5</i>数据<em>*Repository</em></div>
+        <div class="ly" style="--c:#f59e0b"><i>6</i>基础设施<em>PDF / Excel / AI / 双语</em></div>
+        <div class="ly" style="--c:#64748b"><i>7</i>外部<em>文件夹・DB・AI・exe</em></div>
+      </div>
+      <p class="tip">规则层不碰画面、不自己开连接 —— 所以分析能脱离界面重跑。</p>
+
+      <p class="h" style="margin-top:16px">旁路支撑</p>
+      <div class="sup">
+        <div class="sp"><b>主档（共享）</b>本机 SQLite：部材 / 部品；SQL Server <code>MSIF</code>：mapping；<code>genpin</code>：置换表・部品マスタ</div>
+        <div class="sp"><b>AI</b>云端 OpenAI 兼容接口 或 本机 <code>claude</code> CLI；没密钥则该步跳过，不影响整批</div>
+        <div class="sp"><b>契约文件</b><code>AiAppData</code> 下的 csv / json / txt：与外部程序唯一的交接方式（文件名与列序就是接口）</div>
+        <div class="sp"><b>外部程序</b><code>CadPartSplitter.exe</code>、x64 pdfium；缺失只降级，不中断</div>
+      </div>
+    </div>
+  </div>
+  <div class="hr"></div>
+  <div class="notes">
+    <div class="note"><b>一个图纸文件夹 = 一个工作库</b>SQLite 随文件夹走，删了重跑即重建；只有主档才放 SQL Server。</div>
+    <div class="note"><b>步骤名与顺序只定义一处</b><code>Services\CmdAnalysisStep.cs</code>；改这里，界面按钮与日志同步。</div>
+    <div class="note"><b>新增 .cs 必须手工登记</b>旧式 csproj 要加 <code>&lt;Compile Include&gt;</code>，否则别人拉下来编译不过。</div>
+  </div>
+</div>
+</body>
+</html>
