@@ -18,7 +18,10 @@
         3) 对包内自己的 exe（MSIFAITOOLS.exe / CadPartSplitter.exe）做 Authenticode 签名
            （SHA-256 + RFC3161 时间戳），并逐文件 signtool verify 校验；
         4) 生成「发布信息.txt」（版本、构建时间、签名主体、每个文件的 SHA-256，便于
-           向安全厂商提交误报时附上）并打包成 zip。
+           向安全厂商提交误报时附上）并打包成 zip；
+        5) 附带第三方许可证声明（THIRD-PARTY-NOTICES.md + THIRD-PARTY-LICENSES.txt），
+           并剔除用不到的原生库（FFmpeg / x86）—— 依据见 THIRD-PARTY-NOTICES.md
+           与 docs\许可与合规_检查清单.md。
 
     误报对策的完整说明（证书怎么选、怎么向 Microsoft / 各个杀毒厂商提交误报）见
     docs\病毒误报_对策.md。
@@ -30,6 +33,28 @@
       BlankAll   = 再清空 SQL 密码（给公司外 / 演示环境）；
       Keep       = 原样不动（只在本机自用或完全可信的分发时用）。
     只改发布目录里的副本，仓库里的 App.config 不会被修改。
+
+.PARAMETER NoBuiltInKey
+    关闭「密钥为空时自动使用内置测试密钥」这条兜底（把包内 exe.config 的
+    AiUseBuiltInTestKey 写成 false）。
+
+    为什么要关心：内置 Key 是 ModelArts 试用期的测试 Key，硬编码在 exe 里
+    （Services\AiApiOptions.DefaultApiKey）。默认发布模式 BlankAiKey 清空密钥后，
+    程序仍会自动用它 —— 于是每个拿到包的人都在共用同一个 Key。云厂商的试用条款
+    通常不允许转授第三方 / 用于生产经营，Key 也可能被提取滥用或被吊销。
+
+    内部同事（各自知道去哪申请 Key）建议带上这个开关；对外分发**一律**带上。
+    带上之后使用者必须在【AI 设置】里填自己的 Key（或改用本机 claude CLI）。
+
+.PARAMETER DropUnusedNative
+    默认 $true：打包时删掉用不到的原生库，并做一次许可证 / 体积双重收口。
+      * opencv_videoio_ffmpeg4100*.dll —— FFmpeg（LGPL-2.1）的预编译包装。
+        本工具只用 PDF / 位图，没有 VideoCapture / VideoWriter 调用，删掉它就不必
+        随包附 LGPL 全文（详见 THIRD-PARTY-NOTICES.md 第 6 节）；
+      * x86\ 与 CadPartSplitter\dll\x86\ —— 程序固定 x64（PlatformTarget=x64），
+        这些 32 位原生库永远不会被加载，只占体积、扩大杀毒软件的扫描面。
+
+    只有真的要用视频功能时才改成 -DropUnusedNative:$false。
 
 .PARAMETER Configuration
     构建配置，默认 Release。请勿用 Debug 对外发布。
@@ -115,6 +140,8 @@ param(
     [string] $TimestampUrl = 'http://timestamp.digicert.com',
     [ValidateSet('Keep', 'BlankAiKey', 'BlankAll')]
     [string] $SecretMode = 'BlankAiKey',
+    [switch] $NoBuiltInKey,
+    [bool] $DropUnusedNative = $true,
     [string] $OutputRoot,
     [string] $SplitterProject,
     [switch] $SkipBuild,
@@ -388,6 +415,70 @@ foreach ($file in $sourceFiles) {
     Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
 }
 
+# ---------------------------------------------------------------- 2.2) 剔除用不到的原生库
+# 两件事一起做（理由见 THIRD-PARTY-NOTICES.md 第 6 节、docs\许可与合规_检查清单.md）：
+#   ① opencv_videoio_ffmpeg4100*.dll 是 FFmpeg（LGPL-2.1）的预编译包装。本工具只用 PDF / 位图，
+#      源码里没有任何 VideoCapture / VideoWriter / Cv2.Video* 调用 —— 删掉它就不必随包附 LGPL 全文；
+#   ② x86\ 与 CadPartSplitter\dll\x86\ 里的 32 位原生库（pdfium / SQLite.Interop / OpenCvSharpExtern）
+#      在「固定 x64」的构建里永远不会被加载，只占体积、扩大杀毒软件的静态特征面。
+$dropNote = '未剔除（-DropUnusedNative:$false）'
+
+if ($DropUnusedNative) {
+    Write-Step '[2.2/5] 剔除用不到的原生库（FFmpeg LGPL / x86）'
+
+    $dropped = @()
+
+    # (a) FFmpeg（LGPL）：主程序根、分割程序根、分割程序 dll\x64 / dll\x86 都可能有副本
+    $ffmpegDirs = @(
+        $publishDir,
+        (Join-Path $publishDir 'CadPartSplitter'),
+        (Join-Path $publishDir 'CadPartSplitter\dll'),
+        (Join-Path $publishDir 'CadPartSplitter\dll\x64'),
+        (Join-Path $publishDir 'CadPartSplitter\dll\x86')
+    )
+
+    foreach ($dir in $ffmpegDirs) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+
+        $hits = @(Get-ChildItem -LiteralPath $dir -Filter 'opencv_videoio_ffmpeg*' -File -ErrorAction SilentlyContinue)
+        foreach ($hit in $hits) {
+            $dropped += $hit
+            Remove-Item -LiteralPath $hit.FullName -Force
+        }
+    }
+
+    # (b) x86 原生库：整个目录删掉（这些都是 32 位，x64 进程不会加载）
+    $x86Dirs = @(
+        (Join-Path $publishDir 'x86'),
+        (Join-Path $publishDir 'CadPartSplitter\x86'),
+        (Join-Path $publishDir 'CadPartSplitter\dll\x86')
+    )
+
+    foreach ($dir in $x86Dirs) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+
+        $dropped += @(Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue)
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+
+    $droppedBytes = 0
+    if ($dropped.Count -gt 0) {
+        $droppedBytes = ($dropped | Measure-Object -Property Length -Sum).Sum
+        if (-not $droppedBytes) { $droppedBytes = 0 }
+
+        Write-Host ("    删除 {0} 个文件，合计 {1:N1} MB" -f $dropped.Count, ($droppedBytes / 1MB))
+        foreach ($gone in $dropped) {
+            Write-Host ('      - ' + $gone.FullName.Substring($publishDir.Length).TrimStart('\'))
+        }
+
+        $dropNote = ('已剔除 {0} 个文件 {1:N1} MB（FFmpeg / LGPL + x86 原生库）' -f $dropped.Count, ($droppedBytes / 1MB))
+    }
+    else {
+        Write-Host '    没有可剔除的文件（bin 里本来就没有，或已由 csproj 去掉）'
+        $dropNote = '无需剔除（包里没有 FFmpeg / x86 原生库）'
+    }
+}
+
 $published = Get-ChildItem -LiteralPath $publishDir -Recurse -File
 $publishedBytes = ($published | Measure-Object -Property Length -Sum).Sum
 
@@ -450,6 +541,19 @@ else {
     # AiApiKey 一定清空：使用者改用自己的 Key（【AI 设置】画面，存到各自的 %APPDATA%\MSIFAITOOLS）
     $configText = [regex]::Replace($configText, '(<add\s+key="AiApiKey"\s+value=")[^"]*(")', '$1$2')
 
+    # -NoBuiltInKey：把「密钥为空时自动使用内置测试密钥」这条兜底关掉。
+    # 内置 Key 是 ModelArts 试用期的测试 Key、硬编码在 exe 里（Services\AiApiOptions.DefaultApiKey）；
+    # 共享它的后果见参数说明与 docs\许可与合规_检查清单.md 2.1。
+    if ($NoBuiltInKey) {
+        if ($configText -notmatch 'key="AiUseBuiltInTestKey"') {
+            throw ('包内 exe.config 里没有 AiUseBuiltInTestKey 这一项，无法关闭内置测试密钥。' +
+                   '请确认仓库内的 App.config 已包含它（见 docs\许可与合规_检查清单.md 2.1）。')
+        }
+
+        $configText = [regex]::Replace($configText,
+            '(<add\s+key="AiUseBuiltInTestKey"\s+value=")[^"]*(")', '${1}false$2')
+    }
+
     if ($SecretMode -eq 'BlankAll') {
         # 数据库密码：appSettings 的 MappingDbPassword + connectionStrings 里的 Password=
         $configText = [regex]::Replace($configText, '(<add\s+key="MappingDbPassword"\s+value=")[^"]*(")', '$1$2')
@@ -483,8 +587,78 @@ else {
         $secretNote = 'AiApiKey 已清空（程序内置测试密钥兜底：接口地址 = ModelArts /v2 时自动使用；DB 连接保留）'
     }
 
+    if ($NoBuiltInKey) {
+        $secretNote = $secretNote + '；内置测试密钥已禁用（AiUseBuiltInTestKey=false）'
+
+        # 自检：确认真的写成 false 了（正则没匹配上却当成成功，是最常见的坑）
+        if ($configText -notmatch 'key="AiUseBuiltInTestKey"\s+value="(false|False|FALSE)"') {
+            throw '内置测试密钥没能关闭：包内 exe.config 的 AiUseBuiltInTestKey 不是 false。'
+        }
+    }
+
     Write-Host ('    ' + $secretNote)
 }
+
+# ---------------------------------------------------------------- 2.6) 第三方许可证声明
+# 为什么必须随包：PDFium（BSD-3-Clause）、PdfiumViewer / UglyToad.PdfPig（Apache-2.0）、
+# ExcelDataReader（MIT）都要求「以二进制形式再分发时，随附版权声明与许可证文本」。
+# 少了它们再分发就是违反许可证（不影响使用授权，但客户法务 / 安全审计会挑）。
+#   THIRD-PARTY-NOTICES.md    ← <工程目录>\THIRD-PARTY-NOTICES.md（组件清单 + MIT / BSD 全文）
+#   THIRD-PARTY-LICENSES.txt  ← CadPartSplitter\LICENSE（Apache-2.0 全文 + PDFium + 各原生库）
+Write-Step '[2.6/5] 附带第三方许可证声明'
+
+$licenseNote = '未附带'
+$noticesSource = Join-Path $projectDir 'THIRD-PARTY-NOTICES.md'
+$licensesSource = Join-Path $publishDir 'CadPartSplitter\LICENSE'
+
+if (-not (Test-Path -LiteralPath $noticesSource)) {
+    throw ('找不到 THIRD-PARTY-NOTICES.md：' + $noticesSource +
+           '（发布包必须带它，见 docs\许可与合规_检查清单.md 第 1 节）')
+}
+
+Copy-Item -LiteralPath $noticesSource -Destination (Join-Path $publishDir 'THIRD-PARTY-NOTICES.md') -Force
+
+if (Test-Path -LiteralPath $licensesSource) {
+    Copy-Item -LiteralPath $licensesSource -Destination (Join-Path $publishDir 'THIRD-PARTY-LICENSES.txt') -Force
+}
+else {
+    # 没构建分割程序（-SkipSplitter）时那份 LICENSE 不存在；主程序自己的 pdfium.dll 仍是 BSD-3，
+    # 照样必须附声明，所以这里退回生成一份最小清单。
+    $fallback = @(
+        'THIRD-PARTY LICENSES (MSIFAITOOLS)',
+        '',
+        '本文件由 Publish-Signed.ps1 生成：发布包里没有 CadPartSplitter\LICENSE 时使用。',
+        '完整说明见同目录 THIRD-PARTY-NOTICES.md。',
+        '',
+        'PDFium (x64\pdfium.dll) - BSD-3-Clause - Copyright 2014 The PDFium Authors',
+        'PdfiumViewer - Apache-2.0 - https://github.com/pvginkel/PdfiumViewer',
+        'UglyToad.PdfPig - Apache-2.0 - https://github.com/UglyToad/PdfPig',
+        'ExcelDataReader - MIT - https://github.com/ExcelDataReader/ExcelDataReader',
+        'System.Data.SQLite - Public Domain - https://system.data.sqlite.org',
+        '',
+        'Apache-2.0 全文：https://www.apache.org/licenses/LICENSE-2.0'
+    )
+    Write-LinesFile -Path (Join-Path $publishDir 'THIRD-PARTY-LICENSES.txt') -Lines $fallback
+    Write-Warning '    包里没有 CadPartSplitter\LICENSE（未构建分割程序？）：已生成精简版许可证清单。'
+}
+
+# 自检：两个文件必须存在且非空 —— 带缺口的分发不如直接失败
+$noticesPath = Join-Path $publishDir 'THIRD-PARTY-NOTICES.md'
+$licensesPath = Join-Path $publishDir 'THIRD-PARTY-LICENSES.txt'
+
+foreach ($required in @($noticesPath, $licensesPath)) {
+    if (-not (Test-Path -LiteralPath $required)) {
+        throw ('缺少第三方许可证声明：' + $required + '（见 THIRD-PARTY-NOTICES.md）')
+    }
+
+    $requiredSize = (Get-Item -LiteralPath $required).Length
+    if ($requiredSize -lt 500) {
+        throw ('第三方许可证声明内容异常（' + $requiredSize + ' 字节）：' + $required)
+    }
+}
+
+$licenseNote = '已附带（THIRD-PARTY-NOTICES.md + THIRD-PARTY-LICENSES.txt）'
+Write-Host '    已放入：THIRD-PARTY-NOTICES.md / THIRD-PARTY-LICENSES.txt'
 
 # ---------------------------------------------------------------- 3) 代码签名
 $signatureStatus = 'NotSigned'
@@ -806,6 +980,11 @@ $info.Add('程序        : ' + $ProjectName)
 $info.Add('版本        : ' + $version)
 $info.Add('构建配置    : ' + $Configuration)
 $info.Add('配置脱敏    : ' + $secretNote)
+if ($NoBuiltInKey) {
+    $info.Add('内置测试密钥: 已禁用（AiUseBuiltInTestKey=false，使用者必须自备 Key）')
+}
+$info.Add('原生库精简  : ' + $dropNote)
+$info.Add('许可证声明  : ' + $licenseNote)
 $info.Add('构建时间    : ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'))
 $info.Add('签名状态    : ' + $signatureStatus)
 if ($wantTrustBundle) {

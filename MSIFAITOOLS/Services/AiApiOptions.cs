@@ -45,6 +45,21 @@ namespace MSIFAITOOLS.Services
         /// <summary>App.config 中的超时键名。</summary>
         public const string TimeoutSettingKey = "AiTimeoutSeconds";
 
+        /// <summary>
+        /// App.config 中的「密钥为空时是否允许用内置测试密钥兜底」开关键名。
+        /// <para>
+        /// 留空 / true = 允许（保持既有行为，内部同事的发布包照旧能用）；
+        /// 写成 false / 0 / no / off = 禁止，此时密钥为空就真的报「未配置 AI 密钥」。
+        /// 发布脚本 <c>Tools\Publish-Signed.ps1 -NoBuiltInKey</c> 会把它写成 false；
+        /// 对外分发（客户 / 演示 / 公司外）应当一律带上那个开关 —— 内置 Key 是
+        /// ModelArts 试用期的测试 Key，共享它会消耗他人额度、也可能违反云厂商的试用条款。
+        /// </para>
+        /// </summary>
+        public const string BuiltInKeySwitchSettingKey = "AiUseBuiltInTestKey";
+
+        /// <summary>覆盖上述开关的环境变量（优先级高于 App.config）。</summary>
+        public const string BuiltInKeySwitchEnvironmentKey = "MSIF_AI_ALLOW_BUILT_IN_KEY";
+
         /// <summary>调用方式：云端 OpenAI 兼容接口（默认）。</summary>
         public const string ProviderCompatibleApi = "api";
 
@@ -282,11 +297,19 @@ namespace MSIFAITOOLS.Services
         /// <summary>
         /// 密钥为空、且接口地址正是 <see cref="DefaultBaseUrl"/> 时，用 <see cref="DefaultApiKey"/> 兜底。
         /// 用本机 Claude Code CLI 时不补（那本来就不需要 Key）。
+        /// 开关 <see cref="BuiltInKeySwitchSettingKey"/>（发布脚本 -NoBuiltInKey）为 false 时也不补。
         /// </summary>
         /// <returns>是否使用了内置测试密钥。</returns>
         private static bool TryApplyBuiltInApiKey(ref string apiKey, string baseUrl, string provider)
         {
             if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                return false;
+            }
+
+            // 对外发布的分发包会把这条兜底关掉（AiUseBuiltInTestKey=false）：
+            // 内置 Key 是共用的试用 Key，随包流出会被所有人一起用掉 / 被提取滥用。
+            if (!IsBuiltInKeyAllowed())
             {
                 return false;
             }
@@ -304,6 +327,34 @@ namespace MSIFAITOOLS.Services
 
             apiKey = DefaultApiKey;
             return true;
+        }
+
+        /// <summary>
+        /// 是否允许「密钥为空时用内置测试密钥兜底」。
+        /// 取值顺序：环境变量 <see cref="BuiltInKeySwitchEnvironmentKey"/> → App.config 的
+        /// <see cref="BuiltInKeySwitchSettingKey"/> → 默认允许（未配置时保持既有行为）。
+        /// 只有明确写成 false / 0 / no / off 才算禁止。
+        /// </summary>
+        public static bool IsBuiltInKeyAllowed()
+        {
+            string value = Environment.GetEnvironmentVariable(BuiltInKeySwitchEnvironmentKey);
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                value = ReadAppSetting(BuiltInKeySwitchSettingKey);
+            }
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return true;
+            }
+
+            string text = value.Trim();
+
+            return !(string.Equals(text, "false", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(text, "0", StringComparison.Ordinal) ||
+                     string.Equals(text, "no", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(text, "off", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>接口地址比对用：去首尾空白、去末尾的 /、忽略大小写。</summary>

@@ -337,7 +337,13 @@
   <ItemGroup>
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="PdfiumViewer" Version="2.13.0" />
-    <PackageReference Include="PdfiumViewer.Native.x86.v8-xfa" Version="2018.4.8.256" />
+    <!--
+      pdfium 原生库只保留 x64 一套（2026-12 合规 / 体积收口）：
+      本工程 PlatformTarget=x64 + Prefer32Bit=false，进程永远是 64 位，x86\pdfium.dll 从不会被加载。
+      删掉 PdfiumViewer.Native.x86.v8-xfa 之后输出目录的 x86\ 只剩 System.Data.SQLite.Core
+      自动带的 SQLite.Interop.dll，发布脚本（Tools\Publish-Signed.ps1 的 -DropUnusedNative）
+      会把整个 x86\ 剔掉。原生库的许可证（BSD-3-Clause）由 THIRD-PARTY-NOTICES.md 随包声明。
+    -->
     <PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" />
     <PackageReference Include="System.Data.SQLite.Core" Version="1.0.119" />
     <!--

@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSIF AI TOOLS アーキテクチャ図（日本語版 / 3 枚）</title>
+<!--
+  日本語版アーキテクチャ図（3 枚セット）
+    1 ページ目 : システム全体構成図
+    2 ページ目 : アプリケーション（ソフトウェア）構成図
+    3 ページ目 : インフラストラクチャ構成図
+  中国語版（同内容）: 系统整体架构图.html / 应用软件架构图.html / 基础设施架构图.html
+  PDF 化: Tools\Export-ArchitecturePdf.ps1 を実行（Edge / Chrome のヘッドレス印刷）
+          または本ファイルをブラウザで開き Ctrl+P →「PDF に保存」→ A4・横向き・余白 既定
+-->
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:20px 16px 40px;background:#eef2f7;color:#1b2430;
+ font:13.5px/1.62 "Yu Gothic UI","Meiryo","MS Gothic",-apple-system,"Segoe UI",sans-serif}
+.page{max-width:1120px;margin:0 auto 22px;background:#fff;border:1px solid #dbe3ec;border-radius:12px;
+ padding:20px 24px 22px;box-shadow:0 2px 14px rgba(16,24,40,.08)}
+h1{margin:0 0 3px;font-size:19px}
+h1 .num{display:inline-block;font:700 11px/1 Consolas,monospace;background:#eef4ff;color:#1d4ed8;
+ border-radius:4px;padding:4px 7px;margin-right:8px;vertical-align:2px}
+.sub{margin:0 0 16px;font-size:12px;color:#5a6b7f}
+.sub a{color:#2563eb;text-decoration:none}
+code{background:#f1f5fb;border:1px solid #e3eaf4;border-radius:3px;padding:0 3px;
+ font:0.94em Consolas,"Courier New",monospace;white-space:nowrap}
+.h{font:700 11.5px/1.4 "Yu Gothic UI",sans-serif;color:#5a6b7f;letter-spacing:.5px;margin:0 0 8px}
+.hr{height:1px;background:#e7edf5;margin:18px 0 13px}
+
+/* ---- 1 ページ目: 全体構成（データフロー + レイヤー） ---- */
+.cols{display:grid;grid-template-columns:1.12fr .88fr;gap:24px;align-items:start}
+.flow{display:flex;flex-direction:column}
+.box{border:1px solid #dbe3ec;border-left:5px solid var(--c,#2563eb);border-radius:9px;
+ padding:9px 12px;background:#fcfdff}
+.box .t{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.box .no{font:700 10.5px/1 Consolas,monospace;background:#eef4ff;color:#1d4ed8;border-radius:4px;padding:3px 6px}
+.box b{font-size:13.5px}
+.box>span{display:block;font-size:11.8px;color:#5a6b7f;margin-top:3px;line-height:1.55}
+.down{height:14px;margin-left:24px;border-left:2px dashed #b9c7d8;position:relative}
+.down::after{content:"";position:absolute;left:-5px;bottom:0;
+ border:4px solid transparent;border-top-color:#b9c7d8}
+.layers{display:flex;flex-direction:column;gap:5px}
+.ly{display:flex;align-items:center;gap:9px;border:1px solid #dbe3ec;border-radius:7px;
+ padding:6px 9px;background:#fcfdff;font-size:12.5px;border-left:4px solid var(--c)}
+.ly i{font-style:normal;width:16px;height:16px;border-radius:50%;background:var(--c);color:#fff;
+ font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.ly em{font-style:normal;color:#8595a8;font-size:11px;margin-left:auto;text-align:right;max-width:62%}
+.tip{margin:9px 0 0;font-size:11.3px;color:#8595a8;line-height:1.5}
+.sup{display:grid;gap:6px;margin-top:2px}
+.sp{border:1px dashed #c8d5e4;border-radius:7px;padding:7px 10px;font-size:11.6px;color:#5a6b7f;
+ background:#fafcff;line-height:1.5}
+.sp b{display:block;color:#334c66;font-size:11.9px;margin-bottom:1px}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.note{border:1px solid #dbe3ec;border-top:3px solid #2563eb;border-radius:8px;padding:8px 11px;
+ font-size:11.6px;color:#5a6b7f;line-height:1.5}
+.note b{display:block;color:#1b2430;font-size:12.4px;margin-bottom:2px}
+
+/* ---- 2 ページ目: アプリケーション構成 ---- */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 13px}
+.chip{font-size:11.4px;color:#5a6b7f;background:#f7faff;border:1px solid #dbe3ec;
+ border-radius:14px;padding:3px 9px;line-height:1.5}
+.chip b{color:#1b2430}
+.row{display:grid;grid-template-columns:120px 1fr;gap:10px;border:1px solid #dbe3ec;
+ border-radius:9px;padding:8px 10px;background:#fcfdff;border-left:5px solid var(--c)}
+.row .lab b{display:block;font-size:12.8px}
+.row .lab small{color:#8595a8;font-size:10.8px;line-height:1.35;display:block}
+.mods{display:flex;flex-wrap:wrap;gap:5px;align-content:flex-start}
+.m{font-size:11.2px;color:#4a5d73;background:#fff;border:1px solid #e3eaf4;border-radius:5px;
+ padding:3px 7px;line-height:1.45}
+.m i{font-style:normal;font-weight:700;color:#1d4ed8;margin-right:3px}
+.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.rule{border:1px solid #dbe3ec;border-top:3px solid var(--c);border-radius:8px;padding:8px 11px;
+ font-size:11.5px;color:#5a6b7f;line-height:1.55}
+.rule b{display:block;color:#1b2430;font-size:12.3px;margin-bottom:2px}
+
+/* ---- 3 ページ目: インフラ構成 ---- */
+.stack{display:grid;grid-template-columns:1.1fr 1fr .95fr;gap:14px}
+.pc{grid-column:1/-1;border:2px solid #2563eb;border-radius:12px;background:#f7faff;padding:11px 14px 13px}
+.pc .hd{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.pc .hd b{font-size:13.6px}
+.pc .hd small{color:#5a6b7f;font-size:11.5px}
+.pc .items{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.it{border:1px solid #d5e3f7;border-radius:8px;padding:7px 9px;background:#fff;
+ font-size:11.4px;color:#5a6b7f;line-height:1.5}
+.it b{display:block;font-size:12.2px;color:#1b2430;margin-bottom:2px}
+.links{grid-column:1/-1;display:grid;grid-template-columns:1.1fr 1fr .95fr;gap:14px;margin:-2px 0}
+.link{text-align:center;font-size:11.4px;color:#5a6b7f;line-height:1.35}
+.link .ar{display:block;font-size:15px;color:#94a8c0;line-height:1}
+.link b{color:#334c66}
+.sbox{border:1px solid #dbe3ec;border-left:5px solid var(--c);border-radius:10px;
+ padding:10px 12px;background:#fff}
+.sbox h3{margin:0 0 6px;font-size:13px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.sbox h3 small{color:#8595a8;font-size:11px;font-weight:400}
+.sbox ul{margin:0;padding-left:15px;font-size:11.5px;color:#5a6b7f;line-height:1.65}
+.sbox li{margin:1px 0}
+.sbox .who{margin-top:7px;padding-top:6px;border-top:1px dashed #e3eaf4;font-size:11.2px;color:#8595a8}
+.foot{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.fcard{border:1px solid #dbe3ec;border-top:3px solid var(--c,#0ea5e9);border-radius:9px;
+ padding:9px 12px;font-size:11.6px;color:#5a6b7f;line-height:1.55}
+.fcard b{display:block;color:#1b2430;font-size:12.3px;margin-bottom:2px}
+
+/* ---- 画面 / 印刷 ---- */
+@media (max-width:900px){
+ .cols,.stack,.links,.foot,.rules,.notes{grid-template-columns:1fr}
+ .pc .items{grid-template-columns:1fr 1fr}
+ .row{grid-template-columns:1fr}
+ .links{margin:0}
+ .link{text-align:left}
+ .link .ar{display:none}
+ .ly em{display:none}
+}
+@media print{
+ @page{size:A4 landscape;margin:8mm}
+ body{background:#fff;padding:0;font-size:10.5px}
+ .page{border:0;box-shadow:none;padding:0;max-width:none;border-radius:0;margin:0;
+  break-after:page;page-break-after:always}
+ .page:last-child{break-after:auto;page-break-after:auto}
+ .box,.sbox,.it,.fcard,.note,.sp,.ly,.row,.rule,.chip,.m{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+
+<!-- ========== 1 / 3 : システム全体構成図 ========== -->
+<section class="page" id="p1">
+  <h1><span class="num">1</span>MSIF AI TOOLS システム全体構成図</h1>
+  <p class="sub">図面 PDF → 部品明細 → SQLite → 人手確認 → Excel / マスタ　｜　WinForms / .NET Framework 4.8 / x64　｜　関連：2 ページ目「アプリケーション構成図」・3 ページ目「インフラ構成図」</p>
+
+  <div class="cols">
+    <div>
+      <p class="h">主データフロー（ボタン 1 つで 1 区間）</p>
+      <div class="flow">
+        <div class="box" style="--c:#b45309">
+          <div class="t"><span class="no">IN</span><b>図面フォルダ</b></div>
+          <span>第 1 階層の <code>*.pdf</code>。同階層の <code>*.xlsx</code>（ファイル名 5 桁目が <code>Z</code> = 特注品）</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#0ea5e9">
+          <div class="t"><span class="no">①</span><b>【分解開始】</b></div>
+          <span><code>CadPartSplitter.exe</code>（任意の部品分割）→ <code>PdfSplitService</code> が文字 / 表 / 座標を抽出 → <code>PdfClassifier</code> が分類リストを読込 → <code>AiAppData\</code> 中間ファイル + <code>parts_info.json</code></span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#8b5cf6">
+          <div class="t"><span class="no">②</span><b>【CMD 分析】／【AI 分析】</b></div>
+          <span>CMD：<code>S0M</code> → <code>S0C</code> → <code>S1</code>〜<code>S6</code>（ルール主体、AI は S0M / S0C のみ補完）。AI 分析：特注品の「数量」設定</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#10b981">
+          <div class="t"><span class="no">③</span><b>SQLite 作業 DB</b></div>
+          <span><code>&lt;図面フォルダ&gt;\AiAppData\MSIF_Parts.db</code> の部品基本情報テーブル（<code>図番</code> 単位で一括置換）</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#2563eb">
+          <div class="t"><span class="no">④</span><b>【部品情報】画面</b></div>
+          <span>PDF を見ながら修正：部材名 / 部品コード / 数量 / 使い分け → SQLite へ保存</span>
+        </div>
+        <div class="down"></div>
+        <div class="box" style="--c:#b45309">
+          <div class="t"><span class="no">OUT</span><b>Excel ／ マスタ</b></div>
+          <span><code>XlsxSheetWriter</code> が xlsx を出力。部材部品・mapping・置換表は SQL Server へ書込み</span>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="h">レイヤー（依存は下方向のみ）</p>
+      <div class="layers">
+        <div class="ly" style="--c:#0ea5e9"><i>1</i>入口<em>Program.Main</em></div>
+        <div class="ly" style="--c:#3b82f6"><i>2</i>画面<em>Form1 / プレビュー / 部品情報</em></div>
+        <div class="ly" style="--c:#8b5cf6"><i>3</i>編成<em>PdfSplitService ・ CmdPartAnalysisService</em></div>
+        <div class="ly" style="--c:#db2777"><i>4</i>ルール<em>S0M・S0C・S1〜S6</em></div>
+        <div class="ly" style="--c:#10b981"><i>5</i>データ<em>*Repository</em></div>
+        <div class="ly" style="--c:#f59e0b"><i>6</i>インフラ<em>PDF / Excel / AI / 2 言語</em></div>
+        <div class="ly" style="--c:#64748b"><i>7</i>外部<em>フォルダ・DB・AI・exe</em></div>
+      </div>
+      <p class="tip">ルール層は画面に触れず、自前で接続も開かない —— だから分析だけを画面から切り離して再実行できる。</p>
+
+      <p class="h" style="margin-top:16px">側面サポート</p>
+      <div class="sup">
+        <div class="sp"><b>マスタ（共有）</b>本機 SQLite：部材 / 部品。SQL Server <code>MSIF</code>：mapping。<code>genpin</code>：置換表・部品マスタ</div>
+        <div class="sp"><b>AI</b>クラウドの OpenAI 互換 API、または本機 <code>claude</code> CLI。鍵が無ければそのステップを飛ばすだけで、バッチ全体には影響しない</div>
+        <div class="sp"><b>契約ファイル</b><code>AiAppData</code> 配下の csv / json / txt —— 外部プログラムとの唯一の受け渡し方法（ファイル名と列順がそのままインターフェース）</div>
+        <div class="sp"><b>外部プログラム</b><code>CadPartSplitter.exe</code>、x64 pdfium。無い場合は機能低下のみで中断しない</div>
+      </div>
+    </div>
+  </div>
+  <div class="hr"></div>
+  <div class="notes">
+    <div class="note"><b>図面フォルダ 1 つ = 作業 DB 1 つ</b>SQLite はフォルダと一緒に移動・保管・納品される。削除して再実行すれば作り直される。SQL Server に置くのはマスタだけ。</div>
+    <div class="note"><b>ステップ名と順序の定義は 1 箇所だけ</b><code>Services\CmdAnalysisStep.cs</code>。ここを変えれば画面のボタンとログも追随する。</div>
+    <div class="note"><b>新しい .cs は手動登録が必要</b>旧式 csproj のため <code>&lt;Compile Include&gt;</code> を追加しないと、他の人が取得してもビルドできない。</div>
+  </div>
+</section>
+
+<!-- ========== 2 / 3 : アプリケーション（ソフトウェア）構成図 ========== -->
+<section class="page" id="p2">
+  <h1><span class="num">2</span>MSIF AI TOOLS アプリケーション（ソフトウェア）構成図</h1>
+  <p class="sub">シングルプロセスの WinForms デスクトップアプリ：入口 → 画面 → 編成 → ルール → リポジトリ → インフラ。依存は上から下への一方向　｜　関連：1 ページ目「全体構成図」・3 ページ目「インフラ構成図」</p>
+
+  <div class="chips">
+    <span class="chip"><b>プラットフォーム</b> .NET Framework 4.8 / WinForms</span>
+    <span class="chip"><b>ビット数</b> x64 固定（pdfium・OpenCvSharp は x64 のみ）</span>
+    <span class="chip"><b>データアクセス</b> 手書き SQL：<code>System.Data.SQLite</code> + <code>System.Data.SqlClient</code></span>
+    <span class="chip"><b>不使用</b> DI コンテナ / ORM / 非同期フレームワーク / ログフレームワーク</span>
+    <span class="chip"><b>プロセス</b> 主プロセス 1 + 子プロセス 2（<code>CadPartSplitter</code>・<code>claude</code>）</span>
+    <span class="chip"><b>プロジェクト</b> 旧式 csproj（ファイルは手動登録）</span>
+  </div>
+
+  <div class="layers">
+    <div class="row" style="--c:#0ea5e9">
+      <div class="lab"><b>① 入口</b><small>Program.Main</small></div>
+      <div class="mods">
+        <span class="m">言語 / <code>UiLocalization</code></span>
+        <span class="m">部材部品 DB 自己診断（SQLite）</span>
+        <span class="m">部材名置換表の先読み</span>
+        <span class="m">pdfium 自己診断</span>
+        <span class="m">例外時の案内</span>
+        <span class="m"><code>Application.Run(new Form1())</code></span>
+      </div>
+    </div>
+    <div class="down"></div>
+
+    <div class="row" style="--c:#3b82f6">
+      <div class="lab"><b>② 画面</b><small>WinForms フォーム</small></div>
+      <div class="mods">
+        <span class="m"><code>Form1</code> メイン画面：フォルダ選択・4 ボタン・分類一覧・実行ログ・言語切替</span>
+        <span class="m"><code>PdfPreviewForm</code>（+ Help）非モーダルで再利用</span>
+        <span class="m"><code>PartBasicInfoForm</code> 部品情報：編集・補完・R/L 分割・保存・エクスポート</span>
+        <span class="m"><code>MemberNamePickerForm</code>・<code>PartNameCandidatePopup</code></span>
+        <span class="m"><code>AiSettingsForm</code>・<code>MemberMappingDbSettingsForm</code>・<code>MemberNameReplacementForm</code></span>
+        <span class="m"><code>WindowLayoutHelper</code> ウィンドウ位置の記憶</span>
+      </div>
+    </div>
+    <div class="down"></div>
+
+    <div class="row" style="--c:#8b5cf6">
+      <div class="lab"><b>③ アプリサービス</b><small>編成（Services\）</small></div>
+      <div class="mods">
+        <span class="m"><code>PdfSplitService</code> 分解の本体：ページ単位で文字 / 表 / 座標 → <code>AiAppData\</code></span>
+        <span class="m"><code>CadPartSplitterRunner</code> 外部 exe 子プロセスのラップ</span>
+        <span class="m"><code>CmdPartAnalysisService</code> CMD 分析の総合編成：ステップ順・逐次ログ・失敗しても継続</span>
+        <span class="m"><code>CmdAnalysisStep</code> / <code>Steps</code> / <code>StepKind</code> ステップ名と順序の唯一の定義</span>
+        <span class="m" style="opacity:.7"><code>PartAnalysisService</code> 旧 AI 分析（停止済み、フォールバックのみ）</span>
+      </div>
+    </div>
+    <div class="down"></div>
+</body>
+</html>

@@ -522,6 +522,7 @@ H310-三方枠：需要判定 23 行（部材名 空 0 行 / その他 5 行 / �
 
 | 日期 | 内容 |
 |------|------|
+| 2026-12-08 | **内置测试密钥可关闭（合规）**：新增开关 `App.config` → `AiUseBuiltInTestKey`（默认 `true`，保持原行为）。写成 `false`（或环境变量 `MSIF_AI_ALLOW_BUILT_IN_KEY=false`）时，`AiApiOptions.TryApplyBuiltInApiKey` 不再兜底，密钥为空就真的提示「未配置 AI 密钥」。发布脚本对应参数：`-NoBuiltInKey`（把包内 `exe.config` 写成 `false`，并在「发布信息.txt」留一行记录）。对外分发（客户 / 演示 / 公司外）一律带上，理由见 `docs\许可与合规_检查清单.md` 2.1。 |
 | 2026-11-25 | **AI 密钥不再"丢"**：`Publish-Signed.ps1` 默认会清空发布包 `exe.config` 的 `AiApiKey`，导致打开程序后【AI 设置】里密钥是空的。新增内置测试密钥兜底 `AiApiOptions.DefaultApiKey`（ModelArts 试用期测试 Key）：只有「密钥为空」且「接口地址 = `DefaultBaseUrl`（`.../modelarts-maas.com/v2`）」时才生效，换地址 / 用本机 Claude Code 时不受影响；`AiApiOptions.IsBuiltInApiKey` 供日志（`Describe()` 追加「内置测试密钥」）和【AI 设置】状态行提示。 |
 | 2026-11-18 | **默认 AI 连接换新**：接口地址 `https://api-ap-southeast-1.modelarts-maas.com/v1` → `.../v2`，模型 `deepseek-v4-flash` → `deepseek-v4.1-flash-1017`（密钥不变）。改动位置：`App.config`（`AiBaseUrl` / `AiModel`）、`Services\AiApiOptions.DefaultBaseUrl` / `DefaultModel`、`AiSettingsForm.ModelPresets`（新模型排在第一位）；[AI 设置] 画面的端点预设 / 模型下拉随之更新。 |
 | 2026-11-16 | **删除部材名 AI 推荐**：【AI 分析】只保留特注品记录的数量设定；删除 `MemberNameAiAdvisor` / `MemberNamePromptStore` / `Prompts\MemberNameAdvisor.Prompt.txt`，部品基本信息画面去掉「部材名AI推荐」列（数据库列保留作历史残留，保存时原值透传）。本文第 1 ~ 17 章转为历史存档。 |

@@ -517,8 +517,7 @@ _previewForm.FlashTextHighlight(页码 - 1, new[] { 部品図番, 部品コー�
 | 包 | 版本 | 用途 |
 |----|------|------|
 | `PdfiumViewer` | 2.13.0 | PDF → 位图渲染（`PdfDocument.Load / Render / PageSizes`） |
-| `PdfiumViewer.Native.x86.v8-xfa` | 2018.4.8.256 | pdfium 32 位原生库（AnyCPU 下两种都要带） |
-| `PdfiumViewer.Native.x86_64.v8-xfa` | 2018.4.8.256 | pdfium 64 位原生库 |
+| `PdfiumViewer.Native.x86_64.v8-xfa` | 2018.4.8.256 | pdfium 64 位原生库（本工程固定 x64；**x86 版已于 2026-12 移除**，见 csproj 注释） |
 | `PdfPig` | 0.1.16 | 读取页面文字与字形坐标（选字功能） |
 
 技术栈：C# / .NET Framework 4.8 / WinForms，界面用设计器（`PdfPreviewForm.Designer.cs`），逻辑在 `PdfPreviewForm.cs`，
