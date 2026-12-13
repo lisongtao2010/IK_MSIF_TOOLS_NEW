@@ -46,6 +46,9 @@ namespace CadPartSplitter
     ///   --no-burn-text   关闭「把文字层补画回零件图」（默认按 PDF 词框把渲染没画出来的日文补进 Part_XX.png）
     ///   --no-irregular-split-large 关闭「大块再拆」（矩形分割出了多块时，对够大的块再按像素归属拆一次）
     ///   --irregular-large-ratio &lt;值&gt; 「大块再拆」的面积门槛（块外接框面积占整页比例，默认 0.02）
+    ///   --jobs &lt;值&gt;     批量并行度：0 = 自动（默认，min(CPU 核数, 可用内存/1.5GB)），1 = 逐张串行，N = 同时 N 张
+    ///   --no-intra-parallel 关闭「单张图纸内部并行」（渲染 ∥ 文字层解析、文字补画）
+    ///   --no-perf        关闭分阶段耗时统计（不打 [PERF] 日志、不写 perf.txt / classify\perf_batch.csv）
     ///
     /// 输出目录省略时写到 &lt;输入文件所在目录&gt;\AiAppData\&lt;图纸名&gt;
     /// （与下游 AI 环节约定：每张图纸一个子文件夹）。
@@ -281,6 +284,18 @@ namespace CadPartSplitter
                                 + "」表 5 列 → classify\\" + TzJsonBuilder.OutputFileName + "（开始分解的第一步先扫一遍）"
                               : "关闭"));
             Console.WriteLine($"[INFO] DPI / 页码：{opts.RenderDpi:0} / {opts.PdfPageIndex}（对每张 PDF 生效）");
+
+            int effectiveJobs = opts.EffectiveJobs();
+            Console.WriteLine("[INFO] 并行度    ：" + (effectiveJobs > 1
+                              ? effectiveJobs + " 张图纸同时处理（CPU " + Environment.ProcessorCount
+                                + " 核，--jobs N 可调，--jobs 1 串行）"
+                              : "逐张串行（--jobs 0 自动 / --jobs N 并行）"));
+            Console.WriteLine("[INFO] 页内并行  ：" + (opts.IntraPageParallelism
+                              ? "开启（渲染 ∥ 文字层解析、文字补画；--no-intra-parallel 关闭）"
+                              : "关闭"));
+            Console.WriteLine("[INFO] 耗时统计  ：" + (opts.ProfilePerformance
+                              ? "开启（[PERF] 日志 + perf.txt，整批汇总到 classify\\perf_batch.csv）"
+                              : "关闭"));
             Console.WriteLine();
 
             List<BatchItemResult> results;
@@ -574,6 +589,22 @@ namespace CadPartSplitter
                         // 关闭「把文字层补画回零件图」：零件图里保持渲染原样（PDFium 画不出的日文仍是空白）
                         opts.BurnTextIntoParts = false;
                         break;
+
+                    case "--jobs":
+                        // 批量并行度：0 = 自动（min(CPU 核数, 可用内存 / 1.5GB)），1 = 逐张串行，N = 固定 N 张
+                        if (TryGetNextInt(args, ref i, out int jobs))
+                            opts.Jobs = jobs < 0 ? 0 : jobs;
+                        break;
+
+                    case "--no-intra-parallel":
+                        // 关闭「单张图纸内部并行」（渲染 ∥ 文字层解析、文字补画）
+                        opts.IntraPageParallelism = false;
+                        break;
+
+                    case "--no-perf":
+                        // 关闭分阶段耗时统计：不打 [PERF] 日志、不写 perf.txt / perf_batch.csv
+                        opts.ProfilePerformance = false;
+                        break;
                 }
             }
         }
@@ -655,6 +686,11 @@ namespace CadPartSplitter
             Console.WriteLine("  --no-strip-annot 关闭「PDF 批注 / 图章清理」（默认渲染前先删注释另存 <图纸名>_clean.pdf）");
             Console.WriteLine("  --no-strip-triangle 关闭「△1 / △2 改版注記符号擦除」");
             Console.WriteLine("                （默认在 clean.pdf 里把「3 顶点小三角 + 框内数字」的矢量对象删掉）");
+            Console.WriteLine("  --jobs <N>     批量并行度：0 = 自动（默认，min(CPU 核数, 可用内存/1.5GB)），");
+            Console.WriteLine("                1 = 逐张串行（排查问题时用），N = 同时处理 N 张（上限 64）");
+            Console.WriteLine("  --no-intra-parallel 关闭「单张图纸内部并行」");
+            Console.WriteLine("                （渲染 ∥ 文字层解析、文字补画；批量已并行时自动关闭）");
+            Console.WriteLine("  --no-perf      关闭分阶段耗时统计（不打 [PERF] 日志，不写 perf.txt / perf_batch.csv）");
             Console.WriteLine();
             Console.WriteLine("输出：");
             Console.WriteLine("  省略输出目录时写到 <输入文件所在目录>\\AiAppData\\<图纸名>\\");
@@ -675,6 +711,9 @@ namespace CadPartSplitter
             Console.WriteLine("              / 02_要領図_部品機能情報.csv");
             Console.WriteLine("                （品種 × 多列重复表摊平后的明细，流水线最后一步；旧名 LT_STEP2.csv）");
             Console.WriteLine("                （只有分类清单里判为「要領図」的图纸才生成）");
+            Console.WriteLine("  <输出目录>\\perf.txt（该张图纸的分阶段耗时；--no-perf 关闭）");
+            Console.WriteLine("  <输出根目录>\\classify\\perf_batch.csv");
+            Console.WriteLine("  （每张图纸一行：总耗时 + 各阶段耗时 + 并行度；优化前后的对比数据就取自这里）");
             Console.WriteLine("  <输出根目录>\\classify\\PdfInfoList.txt");
             Console.WriteLine("  （PDF 信息清单：図番号 / 文件名 / 图面分类 / 分类依据；整批共用一份，");
             Console.WriteLine("    同一张图重跑就更新那一行 —— 不是每张图纸各一份）");

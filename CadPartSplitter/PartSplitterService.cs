@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using OpenCvSharp;
 
 namespace CadPartSplitter
@@ -66,6 +68,12 @@ namespace CadPartSplitter
 
             tables = new List<RuledTable>();
 
+            // 分阶段计时（--no-perf 关闭）：结束时打一行 [PERF] 并写 <输出目录>\perf.txt。
+            // 批量并行时每张图纸各用一份 options 副本 → 各自的 PerfTrace 互不覆盖，
+            // 最后汇总成 classify\perf_batch.csv（见 BatchRunner.WritePerfSheet）。
+            PerfTrace perf = PerfTrace.Start(opts);
+            opts.LastPerf  = perf;
+
             // 未指定输出目录 → 与下游约定一致：<所选图纸所在目录>\AiAppData\<主文件名>
             if (string.IsNullOrWhiteSpace(opts.OutputDirectory))
                 opts.OutputDirectory = DetectorOptions.GetDefaultOutputDirectory(filePath, opts.PdfPageIndex);
@@ -103,35 +111,64 @@ namespace CadPartSplitter
             // 位图输入（.png / .jpg …）没有文字层，留 null，各模块自行跳过。
             PdfPageContent pageContent = null;
 
-            using (Mat original = LoadImage(renderPath, opts))
+            // 渲染（PDFium 位图化）与文字层解析（PdfPig 切词）互不依赖：大图纸两者各要几秒，
+            // 并行跑能把这段的墙钟压成「两者较慢的那个」。
+            // 只在单张图纸内部允许并行时开（--no-intra-parallel 关闭；批量并行时也关，
+            // 避免批量已经吃满 CPU / 内存还再超订一层，见 BatchRunner）。
+            Task<PdfPageContent> textTask = null;
+
+            if (isPdf && opts.IntraPageParallelism)
+                textTask = Task.Run(() => PdfPageContent.Load(filePath, opts.PdfPageIndex, opts.Log));
+
+            Mat original;
+
+            using (perf.Step("渲染"))
+                original = LoadImage(renderPath, opts);
+
+            using (original)
             {
                 imgWidth  = original.Cols;
                 imgHeight = original.Rows;
 
-                // 位图渲染完再解析：先渲染少占一路 PDF 句柄，日志顺序也和以前一样「先渲染、后解析」。
+                // 解析结果：开了并行的话，渲染期间它已经在后台跑完（这里只是取结果，几乎不耗时）
                 if (isPdf)
-                    pageContent = PdfPageContent.Load(filePath, opts.PdfPageIndex, opts.Log);
+                {
+                    using (perf.Step("解析"))
+                    {
+                        pageContent = textTask != null
+                                          ? AwaitTextTask(textTask)
+                                          : PdfPageContent.Load(filePath, opts.PdfPageIndex, opts.Log);
+                    }
+                }
 
                 // PDF 有文字层时，先用文字的行列结构定位「表格 / 表題欄」矩形，
                 // 让检测阶段只遮蔽这些矩形 —— 而不是把右侧整列涂黑
                 // （表格在上、零件视图在下且 X 投影重叠时，整列遮蔽会把零件视图一起抹掉）。
                 List<PageRect> tableAreas = null;
                 List<PageRect> lineBoxes  = null;
+
                 if (isPdf)
                 {
-                    tableAreas = PartTextExtractor.DetectTableAreas(
-                        pageContent, imgWidth, imgHeight, opts.Log);
-
-                    // 「文字行合计面积占自身外框 ≥ 60% 的块不是零件图」——
-                    // 先算出整页文字行的外接框，交给检测阶段在导出 PNG 之前把表格残片筛掉。
-                    if (opts.DropTextHeavyParts)
-                        lineBoxes = PartTextExtractor.ReadTextLineBoxes(
+                    using (perf.Step("版面分析"))
+                    {
+                        tableAreas = PartTextExtractor.DetectTableAreas(
                             pageContent, imgWidth, imgHeight, opts.Log);
+
+                        // 「文字行合计面积占自身外框 ≥ 60% 的块不是零件图」——
+                        // 先算出整页文字行的外接框，交给检测阶段在导出 PNG 之前把表格残片筛掉。
+                        if (opts.DropTextHeavyParts)
+                            lineBoxes = PartTextExtractor.ReadTextLineBoxes(
+                                pageContent, imgWidth, imgHeight, opts.Log);
+                    }
                 }
 
                 var detector = new PartDetector(opts);
-                parts        = detector.Detect(original, tableAreas, lineBoxes);
-                maskStartX   = detector.MaskStartX;   // 表格区起点：该列右侧即 BOM / 标题栏
+
+                // 这里是最重的一段：二值化 / 形态学 / 轮廓 / 逐块筛选 + 导出每张零件 PNG
+                using (perf.Step("检测分割"))
+                    parts = detector.Detect(original, tableAreas, lineBoxes);
+
+                maskStartX = detector.MaskStartX;   // 表格区起点：该列右侧即 BOM / 标题栏
             }
 
             if (parts.Count > 0)
@@ -141,15 +178,21 @@ namespace CadPartSplitter
                 // PDF 有文字层时，把「零件框内 / 框外」的文字与坐标一并记录
                 if (isPdf)
                 {
-                    pageText = PartTextExtractor.Attach(pageContent, imgWidth, imgHeight,
-                                                        opts.RenderDpi, maskStartX, parts, opts.Log);
+                    using (perf.Step("文字归属"))
+                    {
+                        pageText = PartTextExtractor.Attach(pageContent, imgWidth, imgHeight,
+                                                            opts.RenderDpi, maskStartX, parts, opts.Log);
+                    }
 
                     // 圆圈是矢量图形、不在文字层里，单独识别「圈 + 圈内数字」（①1、②2 …）
                     // 矢量路径同样来自这一份已解析的页面内容，不再重新打开 PDF。
                     if (pageText != null)
                     {
-                        pageText.Callouts = CalloutExtractor.Extract(pageContent,
-                                                                     imgWidth, imgHeight, opts.RenderDpi, parts, opts);
+                        using (perf.Step("圈号标注"))
+                        {
+                            pageText.Callouts = CalloutExtractor.Extract(pageContent,
+                                                                         imgWidth, imgHeight, opts.RenderDpi, parts, opts);
+                        }
                     }
                 }
                 else
@@ -162,7 +205,9 @@ namespace CadPartSplitter
                 // 同一位置上的圈内数字（④4）和圆圈都在，日文标注（鴨居 / G部 / 三方枠）却是空白，
                 // 于是裁出来的 Part_XX.png 只有线条、没有字。文字层本身是好的（PdfPig 读得到词与词框），
                 // 所以按词框把字烧回 PNG；渲染里已经画出字的词按框内墨迹占比跳过，不会画两遍。
-                PartTextBurner.Burn(parts, opts);
+                // 逐张 PNG 独立处理 → 内部会按 IntraPageParallelism 并行（见 PartTextBurner.Burn）。
+                using (perf.Step("文字补画"))
+                    PartTextBurner.Burn(parts, opts);
 
                 string jsonPath = Path.Combine(opts.OutputDirectory, "parts_info.json");
                 SavePartsJson(parts, jsonPath);
@@ -203,8 +248,11 @@ namespace CadPartSplitter
                 // 01_アッセンブリ図_要領図.csv 写文件前只能靠这份清单剔除作废条目。
                 var struckPageWords = new List<StruckWordMark>();
 
-                tables = RuledTableExtractor.Extract(
-                    pageContent, imgWidth, imgHeight, opts, struckPageWords);
+                using (perf.Step("表格提取"))
+                {
+                    tables = RuledTableExtractor.Extract(
+                        pageContent, imgWidth, imgHeight, opts, struckPageWords);
+                }
 
                 if (tables.Count > 0)
                     RuledTableWriter.Save(tables, opts.OutputDirectory, filePath, opts);
@@ -215,8 +263,12 @@ namespace CadPartSplitter
                 // → <输出根目录>\classify\PdfInfoList.txt（整批共用一份，同一张图就更新那一行）
                 // 有没有表格都写：分类与表格张数无关（没有 tables 时分类留空）。
                 // 后面的两个成品清单都要读它：01_… 只有「アッセンブリ図」才写，02_… 只有「要領図」才写。
-                PdfInfoListBuilder.Build(filePath, opts.OutputDirectory, parts.Count, tables.Count,
-                                         imgWidth, imgHeight, opts);
+                // 整批共用文件 + 批量并行 → Build 内部串行化并用「临时文件 + 原子替换」写盘（见该方法注释）。
+                using (perf.Step("分类清单"))
+                {
+                    PdfInfoListBuilder.Build(filePath, opts.OutputDirectory, parts.Count, tables.Count,
+                                             imgWidth, imgHeight, opts);
+                }
 
                 if (tables.Count > 0)
                 {
@@ -247,7 +299,31 @@ namespace CadPartSplitter
                 }
             }
 
+            // 一行 [PERF] 日志 + <输出目录>\perf.txt：优化前后的对比就靠它
+            // （批量汇总见 <输出根目录>\classify\perf_batch.csv）
+            perf.Report(Path.GetFileName(filePath), true);
+
             return parts;
+        }
+
+        /// <summary>
+        /// 取后台「文字层解析」任务的结果，并把 <see cref="AggregateException"/> 解包回原始异常 ——
+        /// 否则日志里会变成 <c>AggregateException：One or more errors occurred</c>，
+        /// 看不出真正原因（PDF 加密 / 字体缺失 / 页码越界 …）。
+        /// </summary>
+        private static PdfPageContent AwaitTextTask(Task<PdfPageContent> task)
+        {
+            try
+            {
+                return task.Result;
+            }
+            catch (AggregateException ex)
+            {
+                if (ex.InnerException != null)
+                    throw ex.InnerException;
+
+                throw;
+            }
         }
 
         private static void SavePartsJson(List<PartInfo> parts, string path)

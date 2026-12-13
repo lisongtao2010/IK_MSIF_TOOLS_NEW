@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 
 namespace CadPartSplitter
 {
@@ -313,6 +314,21 @@ namespace CadPartSplitter
         /// <param name="renderHeight">本次渲染的像素高（同上）。</param>
         /// <param name="opts">参数 / 日志（可为 null）。</param>
         /// <returns>清单全路径；未生成（被关闭 / 非 PDF / 写出失败）时返回 null。</returns>
+        /// <remarks>
+        /// <para>
+        /// <b>线程安全</b>：这是<b>整批共用一份</b>的文件，而批量模式现在会在多个线程上同时处理多张图纸
+        /// （<see cref="DetectorOptions.Jobs"/>）。Build 的实现是「读出全部行 → 替换/追加本图那一行 → 整份写回」，
+        /// 两个线程同时跑就会互相覆盖（后写的把先写的那一行丢掉）。
+        /// <c>[MethodImplOptions.Synchronized]</c> 让所有调用排队进入（锁的是 typeof(PdfInfoListBuilder)），
+        /// 代价只有「读一份 CSV + 写一份 CSV」的几十毫秒，比丢行好得多。
+        /// </para>
+        /// <para>
+        /// 写盘用「临时文件 + 原子替换」：读这份清单的下游（<see cref="LtStep1Builder"/> /
+        /// <see cref="LtStep2Builder"/> / <see cref="AssemblyYoryoBuilder"/> / <see cref="DrawingListBuilder"/>）
+        /// 不会读到写了一半的文件（读到完整旧版或完整新版，两者都自洽）。
+        /// </para>
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.Synchronized)]
         public static string Build(string pdfPath, string outputDirectory, int partCount, int tableCount,
                                    int renderWidth, int renderHeight, DetectorOptions opts)
         {
@@ -381,7 +397,35 @@ namespace CadPartSplitter
                 if (!string.IsNullOrEmpty(listDirectory))
                     Directory.CreateDirectory(listDirectory);
 
-                CsvFile.Write(path, Header, rows);
+                // 「临时文件 + 原子替换」：批量并行时下游随时可能读这份清单，
+                // 直接改写会让读取方看到写了一半的文件（少几行 / 断在半行）。
+                // 先写 .tmp，再一次性替换 → 读取方只能看到「完整旧版」或「完整新版」。
+                string tempPath = path + ".tmp";
+                CsvFile.Write(tempPath, Header, rows);
+
+                try
+                {
+                    if (File.Exists(path))
+                        File.Replace(tempPath, path, null);   // 同卷 → 原子替换
+                    else
+                        File.Move(tempPath, path);
+                }
+                catch (IOException)
+                {
+                    // 替换不了（清单被 Excel 等程序占用 / 跨卷）→ 退回直接写：内容仍然是对的，
+                    // 只是这一刻的读取方可能看到中间状态（与改造前的行为一致）
+                    CsvFile.Write(path, Header, rows);
+
+                    try
+                    {
+                        if (File.Exists(tempPath))
+                            File.Delete(tempPath);
+                    }
+                    catch (IOException)
+                    {
+                        // 临时文件删不掉不影响结果
+                    }
+                }
             }
             catch (IOException ex)
             {

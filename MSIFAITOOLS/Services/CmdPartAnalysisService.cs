@@ -632,7 +632,7 @@ namespace MSIFAITOOLS.Services
                 // 図番（PDF 文件名）第 5 位是 Z = 特注品：读到的行一律记「特注品」（已有值的行不覆盖）
                 ReportSpecialProducts(CmdSpecialProductRule.MarkSpecialProducts(result.Parts, stem), stem, onLog);
 
-                // 特注不是 1 / 特注品 的行：数量 / 切断寸法 一律清空（写库前统一套用）
+                // 特注不是 1 / 特注品 的行：数量 一律清空（切断寸法 有值的保留；写库前统一套用）
                 ReportClearedQuantity(ClearQuantityForNonSpecial(result.Parts), onLog);
 
                 int saved = repository.Save(result.DrawingNo, result.Parts);
@@ -862,7 +862,7 @@ namespace MSIFAITOOLS.Services
                     ReportSpecialProducts(CmdSpecialProductRule.MarkSpecialProducts(result.Rows, drawingNo),
                         drawingNo, onLog);
 
-                    // 特注不是 1 / 特注品 的行：数量 / 切断寸法 一律清空（保存整张表前统一套用）
+                    // 特注不是 1 / 特注品 的行：数量 一律清空（切断寸法 有值的保留；保存整张表前统一套用）
                     ReportClearedQuantity(ClearQuantityForNonSpecial(result.Rows), onLog);
 
                     repository.Save(drawingNo, result.Rows);
@@ -995,7 +995,7 @@ namespace MSIFAITOOLS.Services
                     ReportSpecialProducts(CmdSpecialProductRule.MarkSpecialProducts(merged, drawingNo),
                         drawingNo, onLog);
 
-                    // 特注不是 1 / 特注品 的行：数量 / 切断寸法 一律清空（保存整张表前统一套用）
+                    // 特注不是 1 / 特注品 的行：数量 一律清空（切断寸法 有值的保留；保存整张表前统一套用）
                     ReportClearedQuantity(ClearQuantityForNonSpecial(merged), onLog);
 
                     repository.Save(drawingNo, merged);
@@ -1163,7 +1163,7 @@ namespace MSIFAITOOLS.Services
                     List<PartBasicInfo> merged = new List<PartBasicInfo>(existing);
                     merged.AddRange(result.Parts);
 
-                    // 特注不是 1 / 特注品 的行：数量 / 切断寸法 一律清空（保存整张表前统一套用；
+                    // 特注不是 1 / 特注品 的行：数量 一律清空（切断寸法 有值的保留；保存整张表前统一套用；
                     // 特注品.json 的行特注 = 1、図番 第 5 位是 Z 的行特注 = 特注品，都不受影响）
                     ReportClearedQuantity(ClearQuantityForNonSpecial(merged), onLog);
 
@@ -1530,10 +1530,15 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>
         /// 【CMD 分析】写库前统一套用规则：<b>「特注」既不是 1 也不是「特注品」的行，
-        /// 「数量」「切断寸法」一律清空</b>
+        /// 「数量」一律清空</b>
         /// （<see cref="PartBasicInfo.ClearQuantityUnlessSpecial"/>）。
+        /// <para>
+        /// <b>「切断寸法」不清空</b>：CSV 里有值（不是「-」这类占位符）的行原样保留，
+        /// 部品基本情報一覧 里也能看到切断寸法（没有值的行读 CSV 时已转成空，
+        /// 见 <see cref="CmdPartAnalyzer"/>）。
+        /// </para>
         /// 「特注品」= 図番 第 5 位是 Z 的 PDF 读到的行（<see cref="CmdSpecialProductRule"/>）。
-        /// 返回被清空的行数。
+        /// 返回被清空「数量」的行数。
         /// </summary>
         private static int ClearQuantityForNonSpecial(IList<PartBasicInfo> parts)
         {
@@ -1564,7 +1569,7 @@ namespace MSIFAITOOLS.Services
             }
 
             PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
-                "  「特注」不是 1 / 特注品 的行：数量 / 切断寸法 已清空 {0} 行", cleared));
+                "  「特注」不是 1 / 特注品 的行：数量 已清空 {0} 行（切断寸法 有值的保留）", cleared));
         }
 
         /// <summary>
@@ -1589,6 +1594,8 @@ namespace MSIFAITOOLS.Services
         /// 第 3 步写库前：把「要領図」行与「アッセンブリ図」行里<b>部品名相同</b>的合掉 ——
         /// 用该装配图行的「区分」覆盖要領図行（<see cref="PartBasicInfo.OverrideFrameKind"/>）、
         /// <b>「番号」也由要領図行接手</b>（<see cref="PartBasicInfo.OverrideNumber"/>），
+        /// 「基本寸法」「切断寸法」也从装配图行补给要領図行（<see cref="PartBasicInfo.FillSizesIfEmpty"/>；
+        /// 要領図 的 02 CSV 不读这两列），
         /// 然后把装配图行从整张表里删掉（只在本図番的明细里操作）。
         /// <para>
         /// 匹配规则：部品名按 <see cref="NormalizePartName"/> 规整后完全相同
@@ -1661,6 +1668,11 @@ namespace MSIFAITOOLS.Services
                         {
                             keptNumber = assembly.Number;
                         }
+
+                        // 装配图行下面就要删掉：它从 01_アッセンブリ図_部品機能情報.csv 读到、
+                        // 而 02_要領図_部品機能情報.csv 不读的「基本寸法」「切断寸法」补给要領図行，
+                        // 否则一合并 切断寸法 就丢了（部品基本情報一覧 里看不到）
+                        instruction.FillSizesIfEmpty(assembly.BasicSize, assembly.CutSize);
 
                         PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
                             "  同部品名合并：部品名「{0}」→ 区分 取装配图 番号 {1} 的「{2}」，要領図 番号 {3} → {4}（図番 {5}）",

@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace CadPartSplitter
 {
@@ -27,6 +30,13 @@ namespace CadPartSplitter
 
         /// <summary>这张图纸的处理耗时（毫秒）。</summary>
         public long ElapsedMilliseconds { get; set; }
+
+        /// <summary>
+        /// 这张图纸的分阶段耗时摘要（<see cref="PerfTrace.Summary"/>，例如
+        /// <c>渲染 6.20s · 检测 3.10s · 导出 0.42s</c>）；关闭性能统计或失败时为 null。
+        /// 批量结束后汇总进 <c>classify\perf_batch.csv</c>，用于判断「该优化哪一段」。
+        /// </summary>
+        public string PerfSummary { get; set; }
     }
 
     /// <summary>
@@ -39,8 +49,16 @@ namespace CadPartSplitter
     ///   · 每张图纸仍各自落到独立子文件夹：<c>&lt;输出根目录&gt;\&lt;图纸名&gt;</c>，
     ///     输出根目录留空时取 <c>&lt;输入文件夹&gt;\AiAppData</c> —— 与单文件的
     ///     <c>&lt;图纸目录&gt;\AiAppData\&lt;图纸名&gt;</c> 完全同构，下游 AI 环节不用区分单张 / 批量；
-    ///   · 逐张串行处理（PDFium / OpenCV 都是进程级重资源，并行只会互相抢内存），
-    ///     单张失败只记 <c>[ERROR]</c> 并继续下一张，最后汇总成功 / 失败 / 零件总数；
+    ///   · <b>多张图纸并行处理</b>（<see cref="DetectorOptions.Jobs"/> / <see cref="DetectorOptions.EffectiveJobs"/>）：
+    ///     每张图纸是完全独立的活（自己的 _clean.pdf、自己的 tables / PNG 目录），可以同时跑；
+    ///     并行度取 <c>min(CPU 核数, 可用物理内存 / 1.5 GB)</c> —— 300 DPI 的 A1 图纸单张在位图阶段
+    ///     峰值约 1.5 GB，只看核数会把内存打爆、一旦换页反而更慢。<c>--jobs 1</c> 回到逐张串行；
+    ///   · 并行时每张图纸用一份独立的 <see cref="DetectorOptions.Clone"/>（各自的
+    ///     <see cref="DetectorOptions.OutputDirectory"/> / <see cref="DetectorOptions.LastPerf"/>），
+    ///     日志回调共用（行首加 <c>[図番号]</c> 前缀，交错的日志仍能一眼分辨属于哪张图）；
+    ///     返回结果按输入顺序排列，与完成先后无关 —— 下游取数不受并行影响；
+    ///   · 单张失败只记 <c>[ERROR]</c> 并继续下一张，最后汇总成功 / 失败 / 零件总数，
+    ///     并把每张的分阶段耗时汇总进 <c>classify\perf_batch.csv</c>；
     ///   · 开始分割之前先做「流水线第一步」：图纸文件夹里的 Excel 部品表 →
     ///     <c>&lt;输出根目录&gt;\classify\特注品.json</c>（<see cref="DetectorOptions.BuildTzJson"/> 打开时）。
     ///     它只读 Excel、与分割结果无关，所以放在最前面：下游一开始就能拿到，且不受某张图纸失败影响；
@@ -178,73 +196,177 @@ namespace CadPartSplitter
                 }
             }
 
-            var results = new List<BatchItemResult>(files.Count);
-            string originalOutput = options.OutputDirectory;   // 逐张改写，结束时还原
-            var totalWatch = Stopwatch.StartNew();
+            // 并行度：每张图纸是独立任务（各自的输出目录、各自的 _clean.pdf、各自的 tables / PNG），
+            // 所以可以同时跑多张。取 min(CPU 核数, 可用内存 / 单张峰值 1.5 GB)，见 DetectorOptions.EffectiveJobs。
+            // --jobs 1 → 逐张串行（老行为，排查问题时用）；--jobs N → 固定 N 张。
+            int jobs = options.EffectiveJobs();
 
-            try
+            options.Log(jobs > 1
+                ? "[INFO] 并行处理  ：" + jobs + " 张图纸同时处理（CPU " + Environment.ProcessorCount
+                  + " 核；--jobs N 可调，--jobs 1 串行）"
+                : "[INFO] 并行处理  ：逐张串行（--jobs 0 自动 / --jobs N 并行）");
+
+            var results = new BatchItemResult[files.Count];
+            var totalWatch = Stopwatch.StartNew();
+            int finished = 0;
+
+            // 处理一张图纸的完整动作（串行 / 并行共用同一份代码，行为完全一致，只是在线程池上跑）
+            Action<int> processOne = index =>
+            {
+                string file      = files[index];
+                string subfolder = DetectorOptions.GetDrawingFolderName(file, options.PdfPageIndex);
+                string outputDir = string.IsNullOrEmpty(subfolder)
+                                       ? outputRoot
+                                       : Path.Combine(outputRoot, subfolder);
+
+                var item = new BatchItemResult
+                {
+                    InputFile       = file,
+                    OutputDirectory = outputDir
+                };
+
+                // 每张图纸一份独立的参数副本：并行时各自改写 OutputDirectory、各自记 LastPerf，互不干扰。
+                // Logger 与日志锁是共享的（克隆复制的是同一个回调 / 同一把锁），所以日志仍然有序成行。
+                DetectorOptions itemOptions = options.Clone();
+                itemOptions.OutputDirectory = outputDir;
+
+                // 批量已经吃满 CPU / 内存时，页内再并行只会互相抢资源 → 关掉
+                if (jobs > 1)
+                    itemOptions.IntraPageParallelism = false;
+
+                // 日志加 [図番号] 前缀：并行时多张图的日志交替出现，靠前缀一眼看出属于哪张图
+                string prefix = "[" + Path.GetFileNameWithoutExtension(file) + "] ";
+                itemOptions.Logger = line => options.Log(prefix + line);
+
+                options.Log(string.Empty);
+                itemOptions.Log("[INFO] [" + (index + 1) + "/" + files.Count + "] " + Path.GetFileName(file));
+
+                var watch = Stopwatch.StartNew();
+
+                try
+                {
+                    // 页码超出该 PDF 的页数 → 明确失败，不静默换页（不同图纸页数可能不一样）
+                    int pages = TryGetPageCount(file);
+                    if (pages > 0 && options.PdfPageIndex >= pages)
+                    {
+                        throw new InvalidOperationException(
+                            "页码 " + options.PdfPageIndex + " 超出该 PDF 的页数"
+                            + "（共 " + pages + " 页，页码 0 ~ " + (pages - 1) + "）");
+                    }
+
+                    // 用副本跑：批量并行时不能改写共享的 options.OutputDirectory（老代码是「改写-还原」，
+                    // 多线程下会互相踩；现在每张图纸自带一份 options）
+                    List<PartInfo> parts = PartSplitterService.Run(file, itemOptions);
+
+                    watch.Stop();
+                    item.Success             = true;
+                    item.PartCount           = parts.Count;
+                    item.ElapsedMilliseconds = watch.ElapsedMilliseconds;
+                    itemOptions.Log("[DONE] " + Path.GetFileName(file) + "：" + parts.Count + " 个零件 → " + outputDir);
+                }
+                catch (Exception ex)
+                {
+                    watch.Stop();
+                    item.Success             = false;
+                    item.ErrorMessage        = ex.GetType().Name + "：" + ex.Message;
+                    item.ElapsedMilliseconds = watch.ElapsedMilliseconds;
+                    itemOptions.Log("[ERROR] " + Path.GetFileName(file) + "：" + item.ErrorMessage);
+                }
+
+                if (itemOptions.LastPerf != null)
+                    item.PerfSummary = itemOptions.LastPerf.Summary();
+
+                results[index] = item;
+
+                int done = Interlocked.Increment(ref finished);
+                RaiseProgress(progress, done, files.Count, file);
+            };
+
+            if (jobs > 1)
+            {
+                var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = jobs };
+                Parallel.For(0, files.Count, parallelOptions, index => processOne(index));
+            }
+            else
             {
                 for (int i = 0; i < files.Count; i++)
-                {
-                    string file = files[i];
-                    string subfolder = DetectorOptions.GetDrawingFolderName(file, options.PdfPageIndex);
-                    string outputDir = string.IsNullOrEmpty(subfolder)
-                                           ? outputRoot
-                                           : Path.Combine(outputRoot, subfolder);
-
-                    var item = new BatchItemResult
-                    {
-                        InputFile       = file,
-                        OutputDirectory = outputDir
-                    };
-
-                    options.Log(string.Empty);
-                    options.Log("[INFO] [" + (i + 1) + "/" + files.Count + "] " + Path.GetFileName(file));
-
-                    var watch = Stopwatch.StartNew();
-
-                    try
-                    {
-                        // 页码超出该 PDF 的页数 → 明确失败，不静默换页（不同图纸页数可能不一样）
-                        int pages = TryGetPageCount(file);
-                        if (pages > 0 && options.PdfPageIndex >= pages)
-                        {
-                            throw new InvalidOperationException(
-                                "页码 " + options.PdfPageIndex + " 超出该 PDF 的页数"
-                                + "（共 " + pages + " 页，页码 0 ~ " + (pages - 1) + "）");
-                        }
-
-                        options.OutputDirectory = outputDir;
-                        List<PartInfo> parts = PartSplitterService.Run(file, options);
-
-                        watch.Stop();
-                        item.Success             = true;
-                        item.PartCount           = parts.Count;
-                        item.ElapsedMilliseconds = watch.ElapsedMilliseconds;
-                        options.Log("[DONE] " + Path.GetFileName(file) + "：" + parts.Count + " 个零件 → " + outputDir);
-                    }
-                    catch (Exception ex)
-                    {
-                        watch.Stop();
-                        item.Success             = false;
-                        item.ErrorMessage        = ex.GetType().Name + "：" + ex.Message;
-                        item.ElapsedMilliseconds = watch.ElapsedMilliseconds;
-                        options.Log("[ERROR] " + Path.GetFileName(file) + "：" + item.ErrorMessage);
-                    }
-
-                    results.Add(item);
-                    RaiseProgress(progress, i + 1, files.Count, file);
-                }
-            }
-            finally
-            {
-                options.OutputDirectory = originalOutput;
+                    processOne(i);
             }
 
             totalWatch.Stop();
-            LogSummary(options, results, totalWatch.ElapsedMilliseconds);
 
-            return results;
+            // 结果按输入顺序（FindPdfFiles 的排序）返回，与并行与否无关 —— 下游取数不看完成顺序
+            var ordered = new List<BatchItemResult>(results);
+            LogSummary(options, ordered, totalWatch.ElapsedMilliseconds);
+            WritePerfSheet(options, ordered, outputRoot, jobs, totalWatch.ElapsedMilliseconds);
+
+            return ordered;
+        }
+
+        /// <summary>
+        /// 把每张图纸的分阶段耗时写成 <c>&lt;输出根目录&gt;\classify\perf_batch.csv</c>（每张一行）。
+        ///
+        /// 这是「优化前 / 优化后」对比的数据来源：把 <c>AiAppData</c> 整个删掉、同一批图纸重跑一遍，
+        /// 两次的 CSV 逐列对比即可（总毫秒、各阶段毫秒、并行度），不用凭感觉说「快了很多」。
+        /// 关闭统计（<see cref="DetectorOptions.ProfilePerformance"/> = false）时不写这个文件。
+        /// </summary>
+        private static void WritePerfSheet(DetectorOptions options, List<BatchItemResult> results,
+                                           string outputRoot, int jobs, long totalMs)
+        {
+            if (options == null || !options.ProfilePerformance || results == null || results.Count == 0)
+                return;
+
+            try
+            {
+                string classifyDirectory = PdfInfoListBuilder.GetClassifyDirectory(outputRoot, null);
+
+                if (string.IsNullOrEmpty(classifyDirectory))
+                    return;
+
+                Directory.CreateDirectory(classifyDirectory);
+
+                string[] header = { "図番号", "文件名", "成功", "零件数", "耗时ms", "阶段耗时", "并行度" };
+                var rows = new List<string[]>(results.Count + 1);
+
+                foreach (BatchItemResult item in results)
+                {
+                    if (item == null)
+                        continue;
+
+                    rows.Add(new[]
+                    {
+                        Path.GetFileNameWithoutExtension(item.InputFile) ?? string.Empty,
+                        Path.GetFileName(item.InputFile) ?? string.Empty,
+                        item.Success ? "1" : "0",
+                        item.PartCount.ToString(),
+                        item.ElapsedMilliseconds.ToString(),
+                        item.PerfSummary ?? string.Empty,
+                        jobs.ToString()
+                    });
+                }
+
+                rows.Add(new[]
+                {
+                    "（整批合计）",
+                    string.Empty,
+                    string.Empty,
+                    string.Empty,
+                    totalMs.ToString(),
+                    "墙钟耗时（并行 " + jobs + " 张）",
+                    jobs.ToString()
+                });
+
+                string path = Path.Combine(classifyDirectory, "perf_batch.csv");
+                CsvFile.Write(path, header, rows);
+
+                options.Log("[INFO] 耗时报表  ：" + path
+                            + "（每张图纸一行：总耗时 + 各阶段耗时，用于对比优化前后）");
+            }
+            catch (Exception ex)
+            {
+                // 报表只是附加产物：写不出来不影响分割结果
+                options.Log("[WARN] perf_batch.csv 写出失败：" + ex.GetType().Name + "：" + ex.Message);
+            }
         }
 
         /// <summary>把成功 / 失败 / 零件总数写进日志（命令行与界面共用）。</summary>

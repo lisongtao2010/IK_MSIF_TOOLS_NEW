@@ -246,6 +246,9 @@
     <!-- 本机表 DL_BuhinBuzaiMapping（SQLite）：SQL Server 连不上时部材名面板的推荐项用它兜底；
          与「部材部品」マスタ同一个库文件（MemberPartDatabasePath / D:\MSIFDB\MSIF_MemberParts.db） -->
     <Compile Include="Services\LocalBuhinBuzaiMappingRepository.cs" />
+    <!-- 分项耗时统计（零依赖，只用 System.Diagnostics.Stopwatch）：回答「这次批量处理时间花在哪一步」，
+         说明与建议埋点位置见仓库根目录 性能优化_量化分析与基线报告.md 第 5 节 -->
+    <Compile Include="Services\PerfTrace.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <!--

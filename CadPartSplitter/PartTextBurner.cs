@@ -5,6 +5,8 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using OpenCvSharp;
 
 namespace CadPartSplitter
@@ -83,42 +85,78 @@ namespace CadPartSplitter
             int burnedFiles = 0;
             int failedFiles = 0;
 
+            // 一张零件图的处理：读图 → 逐词判墨 → 画字 → 写回（完全独立，互不影响）。
+            // 每张 300 DPI 的零件图约 0.2~1 秒（ImRead + 逐词刷阈值 + GDI+ 画字 + PNG 编码），
+            // 几十张串行就是几十秒，所以按张并行（见下方 workers）。
+            Action<PartInfo, FontFamily> burnOne = (part, fontFamily) =>
+            {
+                if (part == null || part.Texts == null || part.Texts.Count == 0)
+                    return;
+
+                string pngPath = Path.Combine(opts.OutputDirectory ?? string.Empty, part.FileName);
+                if (!File.Exists(pngPath))
+                    return;
+
+                // ① 先看每个词框里是不是已经有墨：渲染已经画出字的词跳过
+                List<PartText> missing = SelectMissingWords(pngPath, part, opts);
+                if (missing == null)
+                {
+                    Interlocked.Increment(ref failedFiles);
+                    return;
+                }
+
+                if (missing.Count == 0)
+                {
+                    Interlocked.Add(ref keptWords, part.Texts.Count);
+                    return;
+                }
+
+                // ② 把缺的词按词框画回 PNG
+                if (DrawWords(pngPath, part, fontFamily, missing, opts))
+                {
+                    Interlocked.Increment(ref burnedFiles);
+                    Interlocked.Add(ref burnedWords, missing.Count);
+                    Interlocked.Add(ref keptWords, part.Texts.Count - missing.Count);
+                }
+                else
+                {
+                    Interlocked.Increment(ref failedFiles);
+                }
+            };
+
+            // 并行度：只在「单张图纸内部允许并行」时按 CPU 核数分摊（--no-intra-parallel 关掉）。
+            // 每张图独立读写自己的 PNG，所以并行不改变任何产物内容，只是快。
+            int workers = opts.IntraPageParallelism
+                ? Math.Max(1, Math.Min(Environment.ProcessorCount, parts.Count))
+                : 1;
+
             try
             {
-                foreach (PartInfo part in parts)
+                if (workers <= 1)
                 {
-                    if (part == null || part.Texts == null || part.Texts.Count == 0)
-                        continue;
-
-                    string pngPath = Path.Combine(opts.OutputDirectory ?? string.Empty, part.FileName);
-                    if (!File.Exists(pngPath))
-                        continue;
-
-                    // ① 先看每个词框里是不是已经有墨：渲染已经画出字的词跳过
-                    List<PartText> missing = SelectMissingWords(pngPath, part, opts);
-                    if (missing == null)
-                    {
-                        failedFiles++;
-                        continue;
-                    }
-
-                    if (missing.Count == 0)
-                    {
-                        keptWords += part.Texts.Count;
-                        continue;
-                    }
-
-                    // ② 把缺的词按词框画回 PNG
-                    if (DrawWords(pngPath, part, family, missing, opts))
-                    {
-                        burnedFiles++;
-                        burnedWords += missing.Count;
-                        keptWords   += part.Texts.Count - missing.Count;
-                    }
-                    else
-                    {
-                        failedFiles++;
-                    }
+                    foreach (PartInfo part in parts)
+                        burnOne(part, family);
+                }
+                else
+                {
+                    // 每个工作线程一份 FontFamily：各自 Dispose，不会释放别线程正在用的那份。
+                    // 注意 FontFamily **没有 Clone()**（只实现 IDisposable，不是 ICloneable），
+                    // 只能按字体名重新构造一份（很轻：名字已在系统字体表里，见 ResolveFontFamily）。
+                    // 构造失败时返回 null，调用方退回共用那一份（只读使用、不 Dispose）。
+                    Parallel.ForEach(
+                        parts,
+                        new ParallelOptions { MaxDegreeOfParallelism = workers },
+                        () => TryCreateThreadFamily(family),
+                        (part, loopState, localFamily) =>
+                        {
+                            burnOne(part, localFamily ?? family);
+                            return localFamily;
+                        },
+                        localFamily =>
+                        {
+                            if (localFamily != null)
+                                localFamily.Dispose();
+                        });
                 }
             }
             finally
@@ -367,6 +405,44 @@ namespace CadPartSplitter
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// 给并行线程建一份独立的 <see cref="FontFamily"/>。
+        ///
+        /// <para>
+        /// <b>为什么不能 Clone</b>：<see cref="FontFamily"/> 是
+        /// <c>sealed class FontFamily : MarshalByRefObject, IDisposable</c> ——
+        /// 它<b>没有实现 <see cref="ICloneable"/></b>，所以 <c>family.Clone()</c> 编译不过
+        /// （CS1061；<see cref="StringFormat"/> / <see cref="Font"/> 才有 <c>Clone()</c>）。
+        /// 只能按字体名重新构造一份。
+        /// </para>
+        ///
+        /// <para>
+        /// <b>为什么要每线程一份</b>：多个线程共用同一个 <see cref="FontFamily"/> 时，
+        /// 各自 <c>Dispose</c> 会把底层 GDI+ 字体对象提前释放掉，
+        /// 别的线程再拿它去 <see cref="GraphicsPath.AddString(string, FontFamily, int, float, PointF, StringFormat)"/>
+        /// 就会抛 <see cref="ArgumentException"/> / 外部异常。
+        /// 每线程一份、各自 Dispose，互不影响。
+        /// </para>
+        ///
+        /// <para>
+        /// 构造失败（字体在运行中被卸载之类）返回 null，调用方退回共用那一份只读使用、不 Dispose ——
+        /// 补字效果与串行路径一致，不会因为这一次构造失败让整批零件图都缺日文标注。
+        /// </para>
+        /// </summary>
+        /// <param name="template">已解析出来的模板字体（只取 <see cref="FontFamily.Name"/>）。</param>
+        private static FontFamily TryCreateThreadFamily(FontFamily template)
+        {
+            try
+            {
+                return new FontFamily(template.Name);
+            }
+            catch (ArgumentException)
+            {
+                // 字体文件损坏 / 句子里的名字已不可用：退回共用那一份（见调用处 ?? family）
+                return null;
+            }
         }
     }
 }

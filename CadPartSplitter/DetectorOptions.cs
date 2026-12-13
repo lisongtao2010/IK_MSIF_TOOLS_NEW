@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 
 namespace CadPartSplitter
 {
@@ -902,7 +903,104 @@ namespace CadPartSplitter
         /// </summary>
         public bool SaveDebugImages { get; set; } = false;
 
+        // ── 性能 / 并行 ───────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 批量模式同时处理几张图纸（0 = 自动，默认）。
+        ///
+        /// <para>
+        /// 每张图纸是**完全独立**的活（各自的 _clean.pdf、各自的 tables / PNG / CSV 目录），
+        /// 所以批量处理天然可以并行：N 张一起跑，总耗时接近「单张耗时 × N / 并行度」。
+        /// </para>
+        ///
+        /// <para>
+        /// 自动值取 <c>min(CPU 核数, 可用物理内存 / 1.5 GB)</c>（见 <see cref="EffectiveJobs"/>）：
+        /// 300 DPI 的 A1 图纸单张在位图阶段峰值约 1.5 GB，只看核数会把内存打爆 ——
+        /// 一旦开始换页，并行比串行还慢。<c>--jobs 1</c> 回到逐张串行（排查问题时用）。
+        /// </para>
+        /// </summary>
+        public int Jobs { get; set; }
+
+        /// <summary>
+        /// 单张图纸内部是否并行（默认开启）。
+        ///
+        /// 目前并行的两段互不依赖：① 位图渲染 ∥ 文字层解析（Pdfium 与 PdfPig 各走各的句柄）；
+        /// ② 文字补画（每个零件 PNG 独立读 → 改 → 写，按 CPU 核数分摊）。
+        /// 结果是**确定性**的：文件编号、parts_info.json 顺序、日志内容都不变。
+        ///
+        /// 内存特别紧张（图纸特别大、机器同时跑别的程序）时用 <c>--no-intra-parallel</c> 关掉；
+        /// 批量并行时（<see cref="Jobs"/> &gt; 1）也会自动关掉，避免 CPU / 内存超订。
+        /// </summary>
+        public bool IntraPageParallelism { get; set; } = true;
+
+        /// <summary>
+        /// 是否记录分阶段耗时（默认开启）。
+        ///
+        /// 每次 <see cref="PartSplitterService.Run(string, DetectorOptions)"/> 结束时打一行
+        /// <c>[PERF] 图纸名 总 12.34s · 渲染 6.20s · 检测 3.10s …</c>，
+        /// 批量模式再汇总成 <c>classify\perf_batch.csv</c>（每张一行）。
+        /// 只有 <see cref="EffectiveJobs"/> 与几处 <c>Stopwatch</c>，开销可以忽略；
+        /// 不想在日志里看到这一行时用 <c>--no-perf</c> 关闭。
+        /// </summary>
+        public bool ProfilePerformance { get; set; } = true;
+
+        /// <summary>
+        /// 最近一次 <see cref="PartSplitterService.Run(string, DetectorOptions)"/> 的阶段耗时统计
+        /// （批量并行时每张图纸的 options 是独立副本，所以互不覆盖）。
+        /// 由 <see cref="BatchRunner"/> 汇总成 <c>perf_batch.csv</c>。
+        /// </summary>
+        public PerfTrace LastPerf { get; set; }
+
+        /// <summary>
+        /// 本次运行实际使用的并行度（见 <see cref="Jobs"/>）：
+        /// 显式给了正数就按它（上限 64）；否则取 <c>min(CPU 核数, 可用内存 / 1.5 GB)</c>，
+        /// 查不到可用内存时退回 <c>min(CPU, 4)</c> —— 宁可慢一点也不要换页。
+        /// </summary>
+        public int EffectiveJobs()
+        {
+            int byCpu = Math.Max(1, Environment.ProcessorCount);
+
+            if (Jobs > 0)
+                return Math.Max(1, Math.Min(Jobs, 64));
+
+            ulong available = SystemMemory.AvailableBytes();
+
+            if (available == 0)
+                return Math.Max(1, Math.Min(byCpu, 4));
+
+            // 单张图纸的位图阶段峰值（A1 / 300 DPI：原图 209 MB + 灰度 / 二值 / 遮蔽 / 膨胀 / 标签图）
+            const ulong PerJobBytes = 1536UL * 1024UL * 1024UL;
+
+            int byMemory = (int)(available / PerJobBytes);
+
+            if (byMemory < 1)
+                byMemory = 1;
+
+            return Math.Max(1, Math.Min(byCpu, byMemory));
+        }
+
+        /// <summary>
+        /// 复制一份参数（批量并行时每张图纸各用一份：各自改写 <see cref="OutputDirectory"/>、
+        /// 各自记 <see cref="LastPerf"/>，互不干扰）。
+        ///
+        /// <see cref="Logger"/> 复制的是同一个回调（日志仍然汇到同一个通道）；
+        /// 日志锁也共用同一把，所以并行时日志行不会互相插进对方中间。
+        /// </summary>
+        public DetectorOptions Clone()
+        {
+            var clone = (DetectorOptions)MemberwiseClone();
+            clone.LastPerf = null;
+            return clone;
+        }
+
         // ── 日志 ──────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 日志锁：批量并行时多个线程同时写日志（控制台 / 界面面板），不加锁会出现两行字互相插进对方中间。
+        /// <see cref="Clone"/> 复制的参数共用这一把锁（<c>MemberwiseClone</c> 复制的是引用），
+        /// 所以「一张图纸一份 options」也不会让日志交错。
+        /// </summary>
+        private readonly object _logGate = new object();
 
         /// <summary>
         /// 日志输出回调。为 null 时写入控制台（命令行模式）；
@@ -912,17 +1010,33 @@ namespace CadPartSplitter
 
         /// <summary>
         /// 输出一行处理日志：优先调用 <see cref="Logger"/> 回调，否则写入控制台。
+        ///
+        /// 线程安全：拿不到锁时最多等 5 秒就照常输出 —— 界面回调里常做
+        /// <c>Invoke</c>（同步切到 UI 线程），若 UI 线程此刻恰好也在写日志，
+        /// 无超时的锁会把两边一起卡死；宁可少一点「整行」的保证，也不能死锁。
         /// </summary>
         public void Log(string message)
         {
-            Action<string> logger = Logger;
-            if (logger != null)
-            {
-                logger(message);
-                return;
-            }
+            bool lockTaken = false;
 
-            Console.WriteLine(message);
+            try
+            {
+                Monitor.TryEnter(_logGate, 5000, ref lockTaken);
+
+                Action<string> logger = Logger;
+                if (logger != null)
+                {
+                    logger(message);
+                    return;
+                }
+
+                Console.WriteLine(message);
+            }
+            finally
+            {
+                if (lockTaken)
+                    Monitor.Exit(_logGate);
+            }
         }
     }
 }

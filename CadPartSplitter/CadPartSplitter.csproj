@@ -113,6 +113,8 @@
     <Compile Include="IrregularSplitter.cs" />
     <Compile Include="PdfRenderer.cs" />
     <Compile Include="DetectorOptions.cs" />
+    <!-- 分阶段耗时统计（命令行参数 no-perf 可关闭）：给「优化前 / 优化后」提供同一口径的数据（perf.txt / perf_batch.csv） -->
+    <Compile Include="PerfTrace.cs" />
     <Compile Include="PartInfo.cs" />
     <Compile Include="PartText.cs" />
     <Compile Include="PartTextExtractor.cs" />

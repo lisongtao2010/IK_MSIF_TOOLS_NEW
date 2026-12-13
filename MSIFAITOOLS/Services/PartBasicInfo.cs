@@ -213,7 +213,7 @@ namespace MSIFAITOOLS.Services
         /// <summary>
         /// 「特注」= 特注品的标记：<b>図番（PDF 文件名）第 5 位是 Z</b> 的 PDF 读到的行写这个值
         /// （见 <see cref="CmdSpecialProductRule"/>）。与 <see cref="SpecialNoteMark"/> 一样，
-        /// 表示「数量 / 切断寸法 要保留」。
+        /// 表示「数量 要保留」（「切断寸法」与其它行一样，图上有值就保留）。
         /// </summary>
         public const string SpecialProductMark = "特注品";
 
@@ -231,10 +231,15 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>
         /// 【CMD 分析】写库前统一套用的规则：<b>「特注」既不是 1 也不是「特注品」的行，
-        /// 「数量」「切断寸法」一律清空</b>
-        /// （这两列只在特注的行上有意义；其它行即使表里读到了值也不写库）。
+        /// 「数量」一律清空</b>（这一列只在特注的行上有意义；其它行即使表里读到了值也不写库）。
+        /// <para>
+        /// <b>「切断寸法」不再清空</b>：图纸表格里写了值（不是「-」「－」这类占位符）的行<b>原样保留</b>，
+        /// 部品基本情報一覧（部品基本信息）里也能看到切断寸法；
+        /// 「没有值」的行读 CSV 时已按空字符串处理
+        /// （占位符判定见 <c>CmdPartAnalyzer</c> 的「切断寸法」读取，不会把「-」写进库）。
+        /// </para>
         /// 「特注品」= 図番 第 5 位是 Z 的 PDF 读到的行（见 <see cref="CmdSpecialProductRule"/>）。
-        /// 返回本次是否真的清掉了值（调用方用于日志统计）。
+        /// 返回本次是否真的清掉了「数量」（调用方用于日志统计）。
         /// </summary>
         public bool ClearQuantityUnlessSpecial()
         {
@@ -243,9 +248,8 @@ namespace MSIFAITOOLS.Services
                 return false;
             }
 
-            bool cleared = Quantity.Length > 0 || CutSize.Length > 0;
+            bool cleared = Quantity.Length > 0;
             Quantity = string.Empty;
-            CutSize = string.Empty;
 
             return cleared;
         }
@@ -272,6 +276,29 @@ namespace MSIFAITOOLS.Services
             if (number > 0)
             {
                 Number = number;
+            }
+        }
+
+        /// <summary>
+        /// 【CMD 分析】第 3 步合并用：要領図 行接手「アッセンブリ図」行时，
+        /// 把装配图行上<b>有值</b>的「基本寸法」「切断寸法」补给要領図行
+        /// （<c>02_要領図_部品機能情報.csv</c> 不读这两列，要領図行的值本来是空的；
+        /// 装配图行的值来自 <c>01_アッセンブリ図_部品機能情報.csv</c>，
+        /// 占位符「-」在读 CSV 时已转成空，见 <c>CmdPartAnalyzer.NormalizeCutSize</c>）。
+        /// <b>自己已经有值的列不覆盖</b>，参数为空时也不动。
+        /// </summary>
+        /// <param name="basicSize">装配图行的「基本寸法」。</param>
+        /// <param name="cutSize">装配图行的「切断寸法」。</param>
+        internal void FillSizesIfEmpty(string basicSize, string cutSize)
+        {
+            if (BasicSize.Length == 0)
+            {
+                BasicSize = Clean(basicSize);
+            }
+
+            if (CutSize.Length == 0)
+            {
+                CutSize = Clean(cutSize);
             }
         }
 

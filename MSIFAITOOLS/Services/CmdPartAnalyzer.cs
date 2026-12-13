@@ -92,7 +92,11 @@ namespace MSIFAITOOLS.Services
         /// <summary>「基本寸法」列候选名。</summary>
         private static readonly string[] BasicSizeHeaders = { "基本寸法", "寸法" };
 
-        /// <summary>「切断寸法」列候选名（「基本寸法」先占用，剩下的「寸法」列才归这里）。</summary>
+        /// <summary>
+        /// 「切断寸法」列候选名。
+        /// <b>先于「基本寸法」分配列号</b>：不然表头只有「切断寸法」（没有「基本寸法」）时，
+        /// 「基本寸法」的「包含『寸法』」兜底会先把这个列抢走，切断寸法 就读不到了。
+        /// </summary>
         private static readonly string[] CutSizeHeaders = { "切断寸法", "カット寸法" };
 
         /// <summary>
@@ -278,9 +282,11 @@ namespace MSIFAITOOLS.Services
                         continue;
                     }
 
+                    // 「切断寸法」没有值的行在图纸表格里写的是「-」（不是空单元格）：
+                    // 这里按「没有值」转成空字符串，部品基本情報一覧 里就只显示真的写了切断寸法 的行
                     PartBasicInfo part = new PartBasicInfo(drawingNo, source.Page, number, partName,
                         partDrawingNo, Cell(row, frameCol), Cell(row, quantityCol),
-                        Cell(row, basicSizeCol), Cell(row, cutSizeCol), partCode);
+                        Cell(row, basicSizeCol), NormalizeCutSize(Cell(row, cutSizeCol)), partCode);
 
                     part.SourceKind = PartSourceKind.CmdAssembly;
                     part.SourceTag = PartSourceTag.CmdAssembly;
@@ -349,7 +355,12 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>
         /// 按列名把表头解析成「字段 → 列号」：先完全一致匹配，再退到「包含」匹配；
-        /// 已被占用的列不会再分配给别的字段（避免「切断寸法」抢走「基本寸法」这类冲突）。
+        /// 已被占用的列不会再分配给别的字段。
+        /// <para>
+        /// <b>「切断寸法」排在「基本寸法」前面</b>：基本寸法的候选名里有兜底的「寸法」（包含匹配），
+        /// 先分配的话会把只有「切断寸法」列的表头抢走（结果切断寸法 一列都读不到）。
+        /// 先分配切断寸法 后，剩下的「寸法」列才归基本寸法。
+        /// </para>
         /// </summary>
         private static Dictionary<string, int> ResolveColumns(string[] header)
         {
@@ -362,8 +373,8 @@ namespace MSIFAITOOLS.Services
             columns["部品図番"] = ResolveColumn(header, used, PartDrawingNoHeaders);
             columns["枠区分"] = ResolveColumn(header, used, FrameKindHeaders);
             columns["員数"] = ResolveColumn(header, used, QuantityHeaders);
-            columns["基本寸法"] = ResolveColumn(header, used, BasicSizeHeaders);
             columns["切断寸法"] = ResolveColumn(header, used, CutSizeHeaders);
+            columns["基本寸法"] = ResolveColumn(header, used, BasicSizeHeaders);
 
             return columns;
         }
@@ -538,6 +549,36 @@ namespace MSIFAITOOLS.Services
             }
 
             return (row[column] ?? string.Empty).Trim();
+        }
+
+        /// <summary>切断寸法 没值时图纸表格里用的占位符（半角 / 全角横线、长音符）。</summary>
+        private static readonly char[] CutSizePlaceholderChars =
+            { '-', '－', '‐', '−', '―', '—', '–', 'ｰ', 'ー' };
+
+        /// <summary>
+        /// 「切断寸法」的值：<b>整格都是占位符</b>（<c>-</c> / <c>－</c> …）时按「没有值」返回空字符串，
+        /// 其余（<c>900</c> / <c>900×450</c> / <c>900-2</c> …）原样返回。
+        /// 图纸表格里没有切断寸法 的行写的是「-」，原样入库会让部品基本情報一覧 每行都显示「-」，
+        /// 所以这里统一转成空。
+        /// </summary>
+        private static string NormalizeCutSize(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            string text = value.Trim();
+
+            foreach (char c in text)
+            {
+                if (!char.IsWhiteSpace(c) && Array.IndexOf(CutSizePlaceholderChars, c) < 0)
+                {
+                    return text;
+                }
+            }
+
+            return string.Empty;
         }
 
         /// <summary>归一化：去掉半角 / 全角空格与换行（PDF 表头常被拆成两行）。</summary>
