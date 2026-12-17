@@ -87,6 +87,23 @@ namespace MSIFAITOOLS
         /// <summary>右键点击日志框时记录的选择长度（0 = 没有选中内容）。</summary>
         private int _logSelectionLengthOnRightClick;
 
+        /// <summary>
+        /// 主画面当前选择的文件夹（= 画面上「PDF 文件夹」输入框里的内容；未选择时为空字符串）。
+        /// 悬浮 AI 机器人右键打开的对话面板用它决定「对话对象」（见 <see cref="AiChatForm"/>）。
+        /// </summary>
+        public string SelectedFolderPath
+        {
+            get
+            {
+                if (txtFolder == null || txtFolder.IsDisposed)
+                {
+                    return string.Empty;
+                }
+
+                return (txtFolder.Text ?? string.Empty).Trim();
+            }
+        }
+
         public Form1()
         {
             InitializeComponent();

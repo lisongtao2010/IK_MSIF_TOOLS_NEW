@@ -1033,9 +1033,16 @@ namespace MSIFAITOOLS.Services
         /// 「图面分类 = アッセンブリ図」的<b>品種</b>（<b>以清单「品種」列为准</b>：这一格为空 = 没有品種、
         /// 该図番跳过；只有老清单连「品種」列都没有时才用「分类依据」），把<b>最前面那步生成的
         /// <c>AiAppData\&lt;文件名&gt;\特注品.csv</c></b>（Excel 部品表的 CSV 版，
-        /// <see cref="CmdTzPartCollector.LoadCsvEntries"/>）中「品種」命中该品種的明细挂到该装配图名下
+        /// <see cref="CmdTzPartCollector.LoadCsvEntries"/>）中命中该装配图的明细挂到该装配图名下
         /// —— <b>不再解析 Excel、也不再读 <c>classify\特注品.json</c></b>
         /// （一个 CSV 都没有时才退回读 特注品.json，并记一条警告）。
+        /// <para>
+        /// <b>命中判定</b>（<see cref="CmdTzPartCollector.Collect"/>）：明细带 <c>開発番号</c>
+        /// （Excel 部品表的「開発番号」列）时，用 開発番号 去匹配<b>アッセンブリ図 的 PDF 名</b>
+        /// （PDF 名の先頭一致：<c>I400/I402</c> は 2 つの開発番号 = どちらかと一致すれば命中）；
+        /// 開発番号 がない明细は従来どおり「品種」で突き合わせる。
+        /// 「品種」が空の図でも、開発番号 が PDF 名と一致する明细があれば追加する。
+        /// </para>
         ///
         /// 每个アッセンブリ図：先去掉上一次本步骤写入的行（来源标识 = 特注品.json，升级前的旧行是
         /// 旧值 tz.json，一并算），按品種重新收集，
@@ -1051,7 +1058,7 @@ namespace MSIFAITOOLS.Services
             PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Empty);
             PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
                 "{0}读 {1}（图面分类 = 「{2}」的记录，取「品種」列；老清单退回「分类依据」）→ 最前面生成的 {3} 中" +
-                "「品種」命中装配图品種的明细挂到「{2}」上（不再解析 Excel）",
+                "命中的明细挂到「{2}」上（明细带「開発番号」时按 開発番号 ↔ PDF 名先頭一致，不带时按「品種」；不再解析 Excel）",
                 CmdAnalysisSteps.TzAppendStep.LogHeader, CmdTzPartCollector.PdfInfoListFileName,
                 PdfCategoryNames.Assembly, CmdSpecialProductCsvExporter.CsvFileName));
 
@@ -1134,11 +1141,18 @@ namespace MSIFAITOOLS.Services
 
                     if (string.IsNullOrWhiteSpace(kindText))
                     {
-                        PartAnalysisService.ReportLog(onLog, LogKind.Warning, string.Format(
-                            "  図番 {0}：没有品種（清单里不是「{1}」，或「品種」列是空的？），跳过", drawingNo,
-                            PdfCategoryNames.Assembly));
+                        // 品種 が空でも、明細に「開発番号 = PDF 名の先頭」と一致するものがあれば追加する
+                        // （開発番号 がある明細は品種 ではなく PDF 名で突き合わせる）
+                        if (!CmdTzPartCollector.HasMatchingDevelopmentNumber(entries, drawingNo))
+                        {
+                            PartAnalysisService.ReportLog(onLog, LogKind.Warning, string.Format(
+                                "  図番 {0}：没有品種（清单里不是「{1}」，或「品種」列是空的？），跳过", drawingNo,
+                                PdfCategoryNames.Assembly));
 
-                        continue;
+                            continue;
+                        }
+
+                        kindText = string.Empty;
                     }
 
                     List<PartBasicInfo> existing = new List<PartBasicInfo>(repository.Query(drawingNo));

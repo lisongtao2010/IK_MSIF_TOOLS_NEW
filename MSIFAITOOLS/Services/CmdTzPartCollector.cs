@@ -30,6 +30,13 @@ namespace MSIFAITOOLS.Services
         public string SpecialSize { get; set; }
 
         /// <summary>
+        /// 開発番号（Excel 部品表の「開発番号」列。例：<c>I400/I402</c> / <c>H310</c>）。
+        /// 1 格に <c>I400/I402</c> のように 2 つ書かれていることがあり、そのときは 2 つの開発番号
+        /// （<c>/</c> 区切り）。空 = この明細には開発番号がない（そのときは従来どおり「品種」で突き合わせる）。
+        /// </summary>
+        public string DevelopmentNumber { get; set; }
+
+        /// <summary>
         /// 員数（= 部品基本信息表的「数量」）。Excel 部品表 / 特注品.csv / 特注品.json 里没有时为空，
         /// 写库时照原样写进「数量」列（「特注 = 1」的行不会被清空）。
         /// </summary>
@@ -63,6 +70,7 @@ namespace MSIFAITOOLS.Services
             Parts = new List<PartBasicInfo>();
             Notes = new List<string>();
             MatchedKindTexts = new List<string>();
+            MatchedDevelopmentNumbers = new List<string>();
         }
 
         /// <summary>アッセンブリ図 の 図番（= 这些部品挂到的図番）。</summary>
@@ -77,11 +85,17 @@ namespace MSIFAITOOLS.Services
         /// <summary>命中的品種原文（去重，日志用）。</summary>
         public List<string> MatchedKindTexts { get; private set; }
 
+        /// <summary>命中的開発番号原文（去重，日志用）。</summary>
+        public List<string> MatchedDevelopmentNumbers { get; private set; }
+
         /// <summary>明细条数（<c>特注品.csv</c> / <c>特注品.json</c> 读到的行数）。</summary>
         public int EntryCount { get; set; }
 
-        /// <summary>品種命中装配图「品種」（老清单为「分类依据」）的明细条数。</summary>
+        /// <summary>命中装配图「品種」（老清单为「分类依据」）或 開発番号 的明细条数。</summary>
         public int MatchedEntryCount { get; set; }
+
+        /// <summary>按「開発番号 与 PDF 名（図番）先头一致」命中的明细条数。</summary>
+        public int DevelopmentMatchedCount { get; set; }
 
         /// <summary>品種为空（不知道属于哪个品種）而跳过的条数。</summary>
         public int BlankKindCount { get; set; }
@@ -98,8 +112,10 @@ namespace MSIFAITOOLS.Services
 
     /// <summary>
     /// 【CMD 分析】第 4 步的追加逻辑（步骤名见 <c>CmdAnalysisSteps.TzAppendStep</c>：
-    /// 「特注品.json 部品追加」）：明细的「品種」属于アッセンブリ図 的<b>品種</b>
-    /// （清单「品種」列原文；老清单没有这一列时退回「分类依据」列）时，
+    /// 「特注品.json 部品追加」）：明细带<b>開発番号</b>（Excel 部品表的「開発番号」列，
+    /// 如 <c>I400/I402</c>）时按 <b>開発番号 ↔ アッセンブリ図 PDF 名（先頭一致）</b>，
+    /// 不带時按明细の「品種」属于アッセンブリ図 的<b>品種</b>
+    /// （清单「品種」列原文；老清单没有这一列时退回「分类依据」列）判定命中后，
     /// 登记到部品基本信息表（<b>不调用 AI</b>、不写任何文件）。
     /// <para>
     /// <b>明细从哪来</b>：优先读最前面那步生成的 <c>AiAppData\&lt;文件名&gt;\特注品.csv</c>
@@ -114,9 +130,14 @@ namespace MSIFAITOOLS.Services
     ///         <c>H310 １７ラシッサ 片引戸 枠</c>；老清单没有「品種」列时退回「分类依据」列的
     ///         <c>table_05.csv：H310 １７ラシッサ 片引戸 枠 アッセンブリ図</c>）；</item>
     ///   <item>读明细：<c>&lt;输出根目录&gt;\&lt;文件名&gt;\特注品.csv</c>（表头 品種 / 部品名 / 枠区分 /
-    ///         部品コード / 員数 / 追加対応特注寸法）；一个 CSV 都没有时退回 <c>classify\特注品.json</c>
+    ///         部品コード / 員数 / 追加対応特注寸法 / 開発番号）；一个 CSV 都没有时退回 <c>classify\特注品.json</c>
     ///         （顶层 <c>items</c> 数组，字段相同）；</item>
-    ///   <item>品種判定用 <see cref="CmdKindMatcher"/>（与第 3 步「要領図部品追加」完全同一套）：
+    ///   <item>明细带 <b>開発番号</b> 时用 <see cref="DevelopmentNumberMatches"/> 判定：開発番号 が
+    ///         アッセンブリ図 PDF 名（<c>図番</c>）の先頭と一致すれば命中
+    ///         （<c>I400</c> → <c>I400U10004…pdf</c>）；<c>I400/I402</c> のように <c>/</c> 区切りで
+    ///         2 つ書かれているときは<b>どちらかと一致</b>すれば命中（= 2 つの開発番号）——
+    ///         このとき明细の「品種」は見ない（開発番号 が優先）。</item>
+    ///   <item>明细不带 開発番号 时，品種判定用 <see cref="CmdKindMatcher"/>（与第 3 步「要領図部品追加」完全同一套）：
     ///         <b>品種原文里出现过的品種都算命中</b> —— 原文形如
     ///         <c>H310 １７ラシッサ V引違戸2枚建枠 Wモーション アッセンブリ図</c> 时一起命中
     ///         「V引違戸2枚建」「引違戸2枚建」「引違戸2枚建枠」；<c>H310 V片引戸/2/3枚建/V引分戸枠</c>
@@ -195,6 +216,13 @@ namespace MSIFAITOOLS.Services
         /// （见 <see cref="SpecialProductQuantityAdvisor"/>），第 4 步一并写进「数量」列。
         /// </summary>
         private const string QuantityKey = "員数";
+
+        /// <summary>
+        /// 開発番号（Excel 部品表の「開発番号」列）。アッセンブリ図 PDF 名の先頭と一致する
+        /// （<c>I400</c> → <c>I400U10004…pdf</c>）。<c>I400/I402</c> のように 2 つ書かれていることがある。
+        /// </summary>
+        private const string DevelopmentNumberKey = "開発番号";
+
         private const string FileKey = "file";
         private const string SheetKey = "sheet";
         private const string RowKey = "row";
@@ -440,6 +468,7 @@ namespace MSIFAITOOLS.Services
                 entry.PartCode = GetText(row, PartCodeKey);
                 entry.SpecialSize = GetText(row, SpecialSizeKey);
                 entry.Quantity = GetText(row, QuantityKey);
+                entry.DevelopmentNumber = GetText(row, DevelopmentNumberKey);
                 entry.FileName = GetText(row, FileKey);
                 entry.Sheet = GetText(row, SheetKey);
                 entry.Row = GetInt(row, RowKey);
@@ -507,6 +536,7 @@ namespace MSIFAITOOLS.Services
                 int codeCol = IndexOfHeader(header, PartCodeKey);
                 int sizeCol = IndexOfHeader(header, SpecialSizeKey);
                 int quantityCol = IndexOfHeader(header, QuantityKey);
+                int developmentCol = IndexOfHeader(header, DevelopmentNumberKey);
 
                 if (kindCol < 0)
                 {
@@ -535,6 +565,7 @@ namespace MSIFAITOOLS.Services
                     entry.PartCode = codeCol < 0 ? string.Empty : Cell(row, codeCol);
                     entry.SpecialSize = sizeCol < 0 ? string.Empty : Cell(row, sizeCol);
                     entry.Quantity = quantityCol < 0 ? string.Empty : Cell(row, quantityCol);
+                    entry.DevelopmentNumber = developmentCol < 0 ? string.Empty : Cell(row, developmentCol);
                     entry.FileName = fileName;
                     entry.Sheet = CmdSpecialProductCsvExporter.PartSheetName;
                     entry.Row = rowIndex + 1;
@@ -578,12 +609,25 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
-        /// 把明细（<c>特注品.json</c> 或 <c>特注品.csv</c>）里「品種 ∈ 装配图的品種」的转成部品基本信息（不写库）。
+        /// 把明细（<c>特注品.json</c> 或 <c>特注品.csv</c>）里命中该装配图的转成部品基本信息（不写库）。
+        /// <para>
+        /// <b>命中判定</b>：
+        /// <list type="bullet">
+        ///   <item>明细带<b>開発番号</b>（Excel 部品表的「開発番号」列，如 <c>I400/I402</c>）时：
+        ///         用開発番号 去匹配<b>アッセンブリ図 的 PDF 名</b>（<c>図番</c>）—— PDF 名の先頭が
+        ///         開発番号 と一致すれば命中（<c>I400</c> → <c>I400U10004…pdf</c>）。
+        ///         <c>I400/I402</c> のように <c>/</c> 区切りで 2 つ書かれているときは
+        ///         <b>どちらかと一致</b>すれば命中（= 2 つの開発番号）。</item>
+        ///   <item>明细不带開発番号 时：従来どおり、明细の「品種」∈ 装配图的品種
+        ///         （<see cref="CmdKindMatcher"/>，与第 3 步 要領図部品 同一套规则）。</item>
+        /// </list>
+        /// </para>
         /// </summary>
-        /// <param name="drawingNo">アッセンブリ図 の図番（这些部品挂到它名下）。</param>
+        /// <param name="drawingNo">アッセンブリ図 の図番（PDF 名の拡張子なし；这些部品挂到它名下）。</param>
         /// <param name="assemblyKindText">
         /// 该図番的<b>品種</b>原文（来自 <c>PdfInfoList.txt</c> 的「品種」列；
         /// 老清单没有这一列时是「分类依据」列原文，与 <see cref="PdfClassification.Kind"/> 同源）。
+        /// 空 = 该图没有品種（開発番号 匹配不受影响）。
         /// </param>
         /// <param name="sourcePath">
         /// 兜底用的「来源表格文件」路径：明细自带 <see cref="CmdTzEntry.SourcePath"/>（= 读的是
@@ -639,6 +683,22 @@ namespace MSIFAITOOLS.Services
             // 日志措辞用：品種原文里一个「整词完全一致」的品種都没有 = 全靠包含比较命中
             bool useContains = !CmdKindMatcher.AnyExactTokenHit(kindKeys, matchText);
 
+            // 这次明细里有哪些開発番号（非空，日志用）
+            List<string> developmentTexts = new List<string>();
+
+            foreach (CmdTzEntry entry in entries)
+            {
+                if (entry == null)
+                {
+                    continue;
+                }
+
+                if (SplitDevelopmentNumbers(entry.DevelopmentNumber).Count > 0)
+                {
+                    AddKindText(developmentTexts, entry.DevelopmentNumber);
+                }
+            }
+
             HashSet<string> addedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (CmdTzEntry entry in entries)
@@ -649,23 +709,38 @@ namespace MSIFAITOOLS.Services
                 }
 
                 string kindKey = NormalizeKey(entry.Variety);
+                bool blankKind = IsBlankKind(kindKey);
 
-                if (IsBlankKind(kindKey))
-                {
-                    result.BlankKindCount++;
-
-                    continue;
-                }
-
-                bool matched = matchedKinds.Contains(kindKey);
+                // 開発番号 がある明细は PDF 名（図番）の先頭一致で判定する（品種 は見ない）。
+                // 開発番号 がない明细は従来どおり 品種 で判定する。
+                bool hasDevelopment = SplitDevelopmentNumbers(entry.DevelopmentNumber).Count > 0;
+                bool developmentMatched = hasDevelopment &&
+                    DevelopmentNumberMatches(entry.DevelopmentNumber, drawingNo);
+                bool matched = hasDevelopment ? developmentMatched : matchedKinds.Contains(kindKey);
 
                 if (!matched)
                 {
+                    // 品種も開発番号も持たない明细 = 品種为空（開発番号がある場合は上の判定に乗る）
+                    if (!hasDevelopment && blankKind)
+                    {
+                        result.BlankKindCount++;
+                    }
+
                     continue;
                 }
 
                 result.MatchedEntryCount++;
-                AddKindText(result.MatchedKindTexts, entry.Variety);
+
+                if (hasDevelopment)
+                {
+                    // 開発番号 で命中した明细は「命中品種」には入れない（何で命中したかを分けて出す）
+                    result.DevelopmentMatchedCount++;
+                    AddKindText(result.MatchedDevelopmentNumbers, entry.DevelopmentNumber);
+                }
+                else if (!blankKind)
+                {
+                    AddKindText(result.MatchedKindTexts, entry.Variety);
+                }
 
                 // Excel 上明写「追加不要」这类字样：不追加到部品基本信息
                 if (IsNoNeedEntry(entry))
@@ -717,10 +792,114 @@ namespace MSIFAITOOLS.Services
                 result.Parts.Add(part);
             }
 
-            AddCollectNotes(result, kindTexts, kindKeys.Count, useContains, sourceName);
+            AddCollectNotes(result, kindTexts, kindKeys.Count, useContains, developmentTexts, sourceName,
+                drawingNo);
 
             return result;
         }
+
+        /// <summary>
+        /// 明细里有没有「開発番号 和 这个 PDF 名前缀 一致」的条目。
+        /// 第 4 步对着「品種」为空的アッセンブリ図 时，用它判断还要不要按 開発番号 追加。
+        /// </summary>
+        public static bool HasMatchingDevelopmentNumber(IList<CmdTzEntry> entries, string drawingNo)
+        {
+            if (entries == null || string.IsNullOrWhiteSpace(drawingNo))
+            {
+                return false;
+            }
+
+            foreach (CmdTzEntry entry in entries)
+            {
+                if (entry == null)
+                {
+                    continue;
+                }
+
+                if (DevelopmentNumberMatches(entry.DevelopmentNumber, drawingNo))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 開発番号 がアッセンブリ図 の PDF 名（<paramref name="drawingNo"/>：拡張子なしの図番）の先頭と
+        /// 一致するか。<c>I400/I402</c> のように複数書かれているときは、どれか 1 つと一致すれば true
+        /// （= 2 つの開発番号）。全角 / 半角・空白・大文字小文字は归一化して比較する。
+        /// </summary>
+        public static bool DevelopmentNumberMatches(string developmentNumber, string drawingNo)
+        {
+            List<string> tokens = SplitDevelopmentNumbers(developmentNumber);
+
+            if (tokens.Count == 0 || string.IsNullOrWhiteSpace(drawingNo))
+            {
+                return false;
+            }
+
+            string stem = NormalizeKey(drawingNo);
+
+            if (stem.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string token in tokens)
+            {
+                string key = NormalizeKey(token);
+
+                if (key.Length == 0)
+                {
+                    continue;
+                }
+
+                // 「開発番号 は PDF 名の先頭と一致する」（I400 → I400U10004 / I400Z10006 …）
+                if (stem.StartsWith(key, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 開発番号 の文字列を 1 つずつに分ける：<c>I400/I402</c> → <c>I400</c> + <c>I402</c>。
+        /// 区切りは半角 / 全角の <c>/</c>・カンマ・<c>、</c>・セミコロン・<c>・</c>・空白（全角含む）。
+        /// 空文字 / 区切りだけ のときは空リスト。
+        /// </summary>
+        private static List<string> SplitDevelopmentNumbers(string developmentNumber)
+        {
+            List<string> tokens = new List<string>();
+
+            if (string.IsNullOrWhiteSpace(developmentNumber))
+            {
+                return tokens;
+            }
+
+            string[] parts = developmentNumber.Split(DevelopmentNumberSeparators,
+                StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (string part in parts)
+            {
+                string token = part.Trim();
+
+                if (token.Length > 0)
+                {
+                    tokens.Add(token);
+                }
+            }
+
+            return tokens;
+        }
+
+        /// <summary>開発番号 の区切り文字（<c>I400/I402</c> の <c>/</c> が本来の形）。</summary>
+        private static readonly char[] DevelopmentNumberSeparators = new char[]
+        {
+            '/', '／', ',', '，', '、', ';', '；', '・', ' ', '\u3000', '\t', '\r', '\n'
+        };
 
         /// <summary>
         /// 提示里用的来源名：明细带 <see cref="CmdTzEntry.SourcePath"/>（= 读的是 <c>特注品.csv</c>）
@@ -746,27 +925,43 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>把「命中 / 未命中 / 丢弃」的统计写成提示行（由调用方写进日志）。</summary>
         private static void AddCollectNotes(CmdTzPartResult result, IList<string> kindTexts, int kindCount,
-            bool useContains, string sourceName)
+            bool useContains, IList<string> developmentTexts, string sourceName, string drawingNo)
         {
             string label = string.IsNullOrEmpty(sourceName) ? FileName : sourceName;
 
             if (result.MatchedEntryCount == 0)
             {
-                if (kindCount == 0)
+                if (kindCount == 0 && (developmentTexts == null || developmentTexts.Count == 0))
                 {
-                    AddNote(result.Notes, label + "：没有带品種的明细");
+                    AddNote(result.Notes, label + "：没有带品種 / 開発番号 的明细");
+                }
+                else if (kindCount == 0)
+                {
+                    AddNote(result.Notes, string.Format(
+                        "{0}：開発番号（{1}）都和 PDF 名「{2}」の先頭不一致，跳过",
+                        label, JoinLimited(developmentTexts, 4), drawingNo ?? string.Empty));
                 }
                 else
                 {
-                    AddNote(result.Notes, string.Format("{0}：品種（{1}）都不在アッセンブリ図 的品種里，跳过",
+                    AddNote(result.Notes, string.Format(
+                        "{0}：品種（{1}）都不在アッセンブリ図 的品種里，跳过",
                         label, JoinLimited(kindTexts, 4)));
                 }
             }
-            else
+            else if (result.MatchedKindTexts.Count > 0)
             {
                 AddNote(result.Notes, string.Format("{0}：品種命中 {1} 条（命中品種 {2}{3}）", label,
-                    result.MatchedEntryCount, JoinLimited(result.MatchedKindTexts, 4),
+                    result.MatchedEntryCount - result.DevelopmentMatchedCount,
+                    JoinLimited(result.MatchedKindTexts, 4),
                     useContains ? "，按包含比较命中" : string.Empty));
+            }
+
+            if (result.DevelopmentMatchedCount > 0)
+            {
+                AddNote(result.Notes, string.Format(
+                    "{0}：開発番号一致 {1} 条（開発番号 {2} ↔ PDF 名「{3}」の先頭）",
+                    label, result.DevelopmentMatchedCount,
+                    JoinLimited(result.MatchedDevelopmentNumbers, 4), drawingNo ?? string.Empty));
             }
 
             if (result.InvalidCodeRowCount > 0)

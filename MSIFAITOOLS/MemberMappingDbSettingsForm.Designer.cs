@@ -51,7 +51,7 @@ namespace MSIFAITOOLS
             this.lblTitle.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(44)))), ((int)(((byte)(62)))), ((int)(((byte)(80)))));
             this.lblTitle.Location = new System.Drawing.Point(14, 12);
             this.lblTitle.Name = "lblTitle";
-            this.lblTitle.Size = new System.Drawing.Size(572, 26);
+            this.lblTitle.Size = new System.Drawing.Size(620, 26);
             this.lblTitle.TabIndex = 0;
             this.lblTitle.Text = "部材名面板 · 数据库连接设置";
             // 
@@ -62,7 +62,7 @@ namespace MSIFAITOOLS
             this.lblHint.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(108)))), ((int)(((byte)(117)))), ((int)(((byte)(125)))));
             this.lblHint.Location = new System.Drawing.Point(16, 40);
             this.lblHint.Name = "lblHint";
-            this.lblHint.Size = new System.Drawing.Size(570, 20);
+            this.lblHint.Size = new System.Drawing.Size(618, 20);
             this.lblHint.TabIndex = 1;
             this.lblHint.Text = "读取表 genpin.dbo.T_M_MergeName（MsifDevName → GenpinName）。保存后立即生效，无需重启程序。";
             // 
@@ -83,7 +83,7 @@ namespace MSIFAITOOLS
             this.grpConnection.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
             this.grpConnection.Location = new System.Drawing.Point(14, 64);
             this.grpConnection.Name = "grpConnection";
-            this.grpConnection.Size = new System.Drawing.Size(574, 226);
+            this.grpConnection.Size = new System.Drawing.Size(622, 226);
             this.grpConnection.TabIndex = 2;
             this.grpConnection.TabStop = false;
             this.grpConnection.Text = "接続情報";
@@ -175,7 +175,7 @@ namespace MSIFAITOOLS
             // chkShowPassword
             // 
             this.chkShowPassword.AutoSize = true;
-            this.chkShowPassword.Location = new System.Drawing.Point(462, 188);
+            this.chkShowPassword.Location = new System.Drawing.Point(488, 188);
             this.chkShowPassword.Name = "chkShowPassword";
             this.chkShowPassword.Size = new System.Drawing.Size(90, 21);
             this.chkShowPassword.TabIndex = 10;
@@ -190,7 +190,7 @@ namespace MSIFAITOOLS
             this.lblSettingsPath.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(108)))), ((int)(((byte)(117)))), ((int)(((byte)(125)))));
             this.lblSettingsPath.Location = new System.Drawing.Point(16, 298);
             this.lblSettingsPath.Name = "lblSettingsPath";
-            this.lblSettingsPath.Size = new System.Drawing.Size(570, 20);
+            this.lblSettingsPath.Size = new System.Drawing.Size(618, 20);
             this.lblSettingsPath.TabIndex = 3;
             this.lblSettingsPath.Text = "保存位置：%APPDATA%\\MSIFAITOOLS\\mapping-db-settings.json";
             // 
@@ -201,7 +201,7 @@ namespace MSIFAITOOLS
             this.lblStatus.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
             this.lblStatus.Location = new System.Drawing.Point(16, 320);
             this.lblStatus.Name = "lblStatus";
-            this.lblStatus.Size = new System.Drawing.Size(570, 40);
+            this.lblStatus.Size = new System.Drawing.Size(618, 40);
             this.lblStatus.TabIndex = 4;
             this.lblStatus.Text = "当前配置来源：";
             // 
@@ -231,7 +231,7 @@ namespace MSIFAITOOLS
             this.btnSave.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnSave.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnSave.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnSave.Location = new System.Drawing.Point(348, 366);
+            this.btnSave.Location = new System.Drawing.Point(394, 366);
             this.btnSave.Name = "btnSave";
             this.btnSave.Size = new System.Drawing.Size(120, 34);
             this.btnSave.TabIndex = 6;
@@ -248,7 +248,7 @@ namespace MSIFAITOOLS
             this.btnCancel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnCancel.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnCancel.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnCancel.Location = new System.Drawing.Point(478, 366);
+            this.btnCancel.Location = new System.Drawing.Point(526, 366);
             this.btnCancel.Name = "btnCancel";
             this.btnCancel.Size = new System.Drawing.Size(110, 34);
             this.btnCancel.TabIndex = 7;
@@ -263,7 +263,7 @@ namespace MSIFAITOOLS
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(242)))), ((int)(((byte)(244)))), ((int)(((byte)(247)))));
             this.CancelButton = this.btnCancel;
-            this.ClientSize = new System.Drawing.Size(602, 414);
+            this.ClientSize = new System.Drawing.Size(650, 414);
             this.Controls.Add(this.btnCancel);
             this.Controls.Add(this.btnSave);
             this.Controls.Add(this.btnTest);

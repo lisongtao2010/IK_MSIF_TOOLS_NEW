@@ -140,7 +140,7 @@ namespace MSIFAITOOLS
             this.lblVersion.Name = "lblVersion";
             this.lblVersion.Size = new System.Drawing.Size(39, 18);
             this.lblVersion.TabIndex = 2;
-            this.lblVersion.Text = "v1.6.0";
+            this.lblVersion.Text = "v1.8.0";
             // 
             // lblAppSub
             // 
@@ -425,7 +425,7 @@ namespace MSIFAITOOLS
             this.tabPageClassify.Location = new System.Drawing.Point(4, 26);
             this.tabPageClassify.Name = "tabPageClassify";
             this.tabPageClassify.Padding = new System.Windows.Forms.Padding(3);
-            this.tabPageClassify.Size = new System.Drawing.Size(846, 269);
+            this.tabPageClassify.Size = new System.Drawing.Size(875, 265);
             this.tabPageClassify.TabIndex = 1;
             this.tabPageClassify.Text = "分类结果";
             // 
@@ -445,7 +445,7 @@ namespace MSIFAITOOLS
             this.dgvClassify.RowHeadersVisible = false;
             this.dgvClassify.RowTemplate.Height = 24;
             this.dgvClassify.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
-            this.dgvClassify.Size = new System.Drawing.Size(840, 219);
+            this.dgvClassify.Size = new System.Drawing.Size(869, 215);
             this.dgvClassify.TabIndex = 0;
             this.dgvClassify.CellDoubleClick += new System.Windows.Forms.DataGridViewCellEventHandler(this.DgvClassify_CellDoubleClick);
             this.dgvClassify.CurrentCellChanged += new System.EventHandler(this.DgvClassify_CurrentCellChanged);
@@ -485,9 +485,9 @@ namespace MSIFAITOOLS
             this.pnlClassifyBar.Controls.Add(this.btnOpenClassifyDir);
             this.pnlClassifyBar.Controls.Add(this.btnPreviewPdf);
             this.pnlClassifyBar.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this.pnlClassifyBar.Location = new System.Drawing.Point(3, 222);
+            this.pnlClassifyBar.Location = new System.Drawing.Point(3, 218);
             this.pnlClassifyBar.Name = "pnlClassifyBar";
-            this.pnlClassifyBar.Size = new System.Drawing.Size(840, 44);
+            this.pnlClassifyBar.Size = new System.Drawing.Size(869, 44);
             this.pnlClassifyBar.TabIndex = 1;
             // 
             // lblClassifySummary
@@ -527,7 +527,7 @@ namespace MSIFAITOOLS
             this.btnPartInfo.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnPartInfo.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnPartInfo.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(31)))), ((int)(((byte)(78)))), ((int)(((byte)(121)))));
-            this.btnPartInfo.Location = new System.Drawing.Point(530, 8);
+            this.btnPartInfo.Location = new System.Drawing.Point(559, 8);
             this.btnPartInfo.Name = "btnPartInfo";
             this.btnPartInfo.Size = new System.Drawing.Size(90, 28);
             this.btnPartInfo.TabIndex = 1;
@@ -545,7 +545,7 @@ namespace MSIFAITOOLS
             this.btnOpenClassifyDir.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnOpenClassifyDir.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnOpenClassifyDir.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnOpenClassifyDir.Location = new System.Drawing.Point(722, 8);
+            this.btnOpenClassifyDir.Location = new System.Drawing.Point(751, 8);
             this.btnOpenClassifyDir.Name = "btnOpenClassifyDir";
             this.btnOpenClassifyDir.Size = new System.Drawing.Size(110, 28);
             this.btnOpenClassifyDir.TabIndex = 3;
@@ -563,7 +563,7 @@ namespace MSIFAITOOLS
             this.btnPreviewPdf.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnPreviewPdf.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnPreviewPdf.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnPreviewPdf.Location = new System.Drawing.Point(626, 8);
+            this.btnPreviewPdf.Location = new System.Drawing.Point(655, 8);
             this.btnPreviewPdf.Name = "btnPreviewPdf";
             this.btnPreviewPdf.Size = new System.Drawing.Size(90, 28);
             this.btnPreviewPdf.TabIndex = 1;

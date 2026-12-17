@@ -72,8 +72,11 @@ namespace MSIFAITOOLS.Services
     /// <para>
     /// <b>部品从哪里来</b>：直接读该 xlsx 的部品表（工作表 <c>カメラ</c>，与 <c>classify\特注品.json</c>
     /// 的来源表一致；没有这张表时退回第一张工作表）。表头按列名找 ——
-    /// <c>品種 / 部品名 / 枠区分 / 部品コード / 員数 / 追加対応特注寸法</c>（<see cref="CsvColumns"/>），
+    /// <c>品種 / 部品名 / 枠区分 / 部品コード / 員数 / 追加対応特注寸法 / 開発番号</c>（<see cref="CsvColumns"/>），
     /// 全角 / 半角、空格差异不影响比对（<see cref="NormalizeHeader"/>）。
+    /// 「開発番号」は部品表にあるときだけ書き出す（<c>I400/I402</c> のように 2 つ書かれていることがある）——
+    /// 第 4 步（<see cref="CmdTzPartCollector"/>）はこの値でアッセンブリ図 PDF 名（先頭一致）を突き合わせる。
+    /// 
     /// </para>
     ///
     /// <para>
@@ -100,7 +103,7 @@ namespace MSIFAITOOLS.Services
     /// <para>
     /// <b>输出</b>：<c>&lt;PDF 文件夹&gt;\AiAppData\&lt;文件名（去扩展名）&gt;\特注品.csv</c>，
     /// UTF-8 with BOM + CRLF（Excel 直接双击打开不乱码），第一行固定是
-    /// <c>品種,部品名,枠区分,部品コード,員数,追加対応特注寸法</c>；即使一条明细都没有也写出只有表头的文件，
+    /// <c>品種,部品名,枠区分,部品コード,員数,追加対応特注寸法,開発番号</c>；即使一条明细都没有也写出只有表头的文件，
     /// 方便下游判断「这个特注品确实没有部品」。
     /// </para>
     /// </summary>
@@ -112,10 +115,15 @@ namespace MSIFAITOOLS.Services
         /// <summary>Excel 部品表的工作表名（<c>特注品.json</c> 的来源表也是这张）。</summary>
         public const string PartSheetName = "カメラ";
 
-        /// <summary>CSV 的列（顺序固定 = 表头行顺序）。</summary>
+        /// <summary>
+        /// CSV 的列（顺序固定 = 表头行顺序）。
+        /// 第 7 列「開発番号」是后加的（Excel 部品表的「開発番号」列；没有这一列时整列留空）——
+        /// 第 4 步（<see cref="CmdTzPartCollector"/>）用它去匹配アッセンブリ図 PDF 名（<c>I400/I402</c> は 2 つ）。
+        /// 前 6 列的顺序不变，读的一方按表头名找列，所以旧 CSV 也能读。
+        /// </summary>
         public static readonly string[] CsvColumns = new string[]
         {
-            "品種", "部品名", "枠区分", "部品コード", "員数", "追加対応特注寸法"
+            "品種", "部品名", "枠区分", "部品コード", "員数", "追加対応特注寸法", "開発番号"
         };
 
         /// <summary>只处理这种扩展名（用户口径：Excel 部品表 = <c>.xlsx</c>）。</summary>
@@ -147,6 +155,12 @@ namespace MSIFAITOOLS.Services
         /// 同时用来判定「追加不要」（与第 4 步 特注品.json 的判定口径一致）。
         /// </summary>
         private static readonly string[] SpecialSizeHeaders = new string[] { "追加対応特注寸法" };
+
+        /// <summary>
+        /// 「開発番号」列（任意列）：写进 CSV 第 7 列。部品表没有这一列时整列留空
+        /// （第 4 步会退回按「品種」匹配）；<c>I400/I402</c> のように 2 つ書かれていることがある。
+        /// </summary>
+        private static readonly string[] DevelopmentNumberHeaders = new string[] { "開発番号", "開発No", "開発NO" };
 
         /// <summary>
         /// 扫描 <paramref name="pdfDirectory"/> 下的 <c>.xlsx</c>，把第 5 位是 <c>Z</c> 的文件的部品表
@@ -460,6 +474,12 @@ namespace MSIFAITOOLS.Services
         private const string TzQuantityKey = "員数";
 
         /// <summary>
+        /// 特注品.json 的「開発番号」字段名（CSV 第 7 列 = 下标 6）。
+        /// 第 4 步用它去匹配アッセンブリ図 PDF 名（<c>I400/I402</c> は 2 つの開発番号）。
+        /// </summary>
+        private const string TzDevelopmentNumberKey = "開発番号";
+
+        /// <summary>
         /// 把刚生成的 特注品.csv 同步进 <c>classify\特注品.json</c>（= 补足 特注品.json）：
         /// 同一个 xlsx（file）的明细按 品種 + 部品名 + 部品コード 对上 → 只补空白字段；
         /// 对不上的 CSV 行追加成新明细（sheet = カメラ，row = 0）。
@@ -549,6 +569,18 @@ namespace MSIFAITOOLS.Services
                     if (quantity.Length > 0)
                     {
                         item[TzQuantityKey] = quantity;
+                        filled++;
+                    }
+                }
+
+                // 開発番号（CSV 第 7 列）も補进 特注品.json：第 4 步用它匹配アッセンブリ図 PDF 名
+                if (GetTzText(item, TzDevelopmentNumberKey).Length == 0)
+                {
+                    string development = CellText(csvCells, 6);
+
+                    if (development.Length > 0)
+                    {
+                        item[TzDevelopmentNumberKey] = development;
                         filled++;
                     }
                 }
@@ -687,6 +719,14 @@ namespace MSIFAITOOLS.Services
                 item[TzQuantityKey] = quantity;
             }
 
+            // 開発番号（CSV 第 7 列）：第 4 步用它匹配アッセンブリ図 PDF 名（空なら書かない）
+            string development = CellText(csvCells, 6);
+
+            if (development.Length > 0)
+            {
+                item[TzDevelopmentNumberKey] = development;
+            }
+
             return item;
         }
 
@@ -822,10 +862,14 @@ namespace MSIFAITOOLS.Services
             // 「追加対応特注寸法」写进 CSV 第 6 列（第 4 步据此算 H/W 上下限），也用来判定「追加不要」
             int specialSizeCol = IndexOfHeader(header, SpecialSizeHeaders);
 
+            // 「開発番号」写进 CSV 第 7 列（第 4 步用它匹配アッセンブリ図 PDF 名）
+            int developmentCol = IndexOfHeader(header, DevelopmentNumberHeaders);
+
             List<string[]> output = new List<string[]>();
             output.Add(CsvColumns);
 
             int noNeed = 0;
+            string lastDevelopment = string.Empty;
 
             for (int rowIndex = headerRow + 1; rowIndex < rows.Count; rowIndex++)
             {
@@ -850,6 +894,20 @@ namespace MSIFAITOOLS.Services
                 values[4] = FormatQuantity(CellText(cells, quantityCol));
                 // 第 6 列：特注寸法原文（第 4 步读 CSV 时据此算 H / W 上下限）
                 values[5] = CellText(cells, specialSizeCol);
+
+                // 第 7 列：開発番号（縦結合セルの続き行は空なので、上の値を使う）
+                string development = CellText(cells, developmentCol);
+
+                if (NormalizeHeader(development).Length == 0)
+                {
+                    development = lastDevelopment;
+                }
+                else
+                {
+                    lastDevelopment = development;
+                }
+
+                values[6] = development;
 
                 // 前 5 列全空 = 没有部品信息（只写了特注寸法也不算部品）
                 if (IsBlankPartRow(values))
@@ -1036,7 +1094,7 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>
         /// 前 5 列（品種 / 部品名 / 枠区分 / 部品コード / 員数）是否全为空 ——
-        /// 只写了「追加対応特注寸法」的行不算部品，不写进 CSV。
+        /// 只写了「追加対応特注寸法」/「開発番号」的行不算部品，不写进 CSV。
         /// </summary>
         private static bool IsBlankPartRow(string[] values)
         {
@@ -1045,7 +1103,8 @@ namespace MSIFAITOOLS.Services
                 return true;
             }
 
-            int count = Math.Min(values.Length, CsvColumns.Length - 1);
+            // 先頭の 5 列だけを見る（6 列目 = 追加対応特注寸法 / 7 列目 = 開発番号 は部品の有無に数えない）
+            int count = Math.Min(values.Length, 5);
 
             for (int index = 0; index < count; index++)
             {

@@ -45,6 +45,17 @@ namespace CadPartSplitter
         public string SpecialSize { get; set; }
 
         /// <summary>
+        /// 開発番号（任意列）。部品表に「開発番号」列があるときだけ取る（例：<c>I400/I402</c> / <c>H310</c>）。
+        /// 1 格に複数書かれているとき（<c>I400/I402</c> = 2 つの開発番号）は原文のまま入れる
+        /// （分割は使う側で行う）。取れなかったときは空文字。
+        /// <para>
+        /// 開発番号はアッセンブリ図 PDF 名の先頭と一致する（<c>I400</c> → <c>I400U10004…pdf</c>）ので、
+        /// 下流（MSIFAITOOLS 第 4 步「特注品.json 部品追加」）はこの値で PDF を突き合わせる。
+        /// </para>
+        /// </summary>
+        public string DevelopmentNumber { get; set; }
+
+        /// <summary>
         /// 这条明细是谁判出来的：<c>rule</c> = <c>TzJsonBuilder</c> 的规则（5 列标题 / 分块版式）、
         /// <c>adaptive</c> = 自适应版式（表头是同义列名时按「列角色」认）、
         /// <c>ai</c> = AI 判定补足（见 <see cref="TzAiExtractor"/>）。
@@ -64,6 +75,8 @@ namespace CadPartSplitter
     ///   <item>每个工作簿读「カメラ」sheet 的部品表，取出这五列
     ///         <c>品種 / 部品名 / 枠区分 / 部品コード / 追加対応特注寸法</c>；
     ///         原表另有 <c>員数 / 数量 / 入数 / 個数</c> 列时一并取 <c>員数</c>（没有就留空），
+    ///         表头有 <c>開発番号</c> 列时一并取 <c>開発番号</c>（没有就留空；
+    ///         <c>I400/I402</c> のように 1 格に 2 つ書かれていることがあり、そのまま原文で入れる），
     ///         汇总成一份 <c>&lt;输出根目录&gt;\classify\特注品.json</c>
     ///         （与 <c>PdfInfoList.txt</c> 同目录，整批共用一份）。</item>
     /// </list>
@@ -79,6 +92,10 @@ namespace CadPartSplitter
     ///   · 一份工作簿里有多块这样的表也照样收；
     ///   · 品種 空着（合并单元格的续行）时沿用上一行的值 —— 与 <c>02_要領図_部品機能情報.csv</c> 的摊平一致。
     ///
+    /// 合并单元格：Excel 的合并格只有左上角那格有值，其余格读出来是空。<c>ReadSheet</c> 读完按
+    /// <c>reader.MergeCells</c> 把**单列纵向**的合并摊平（<see cref="ExpandMergedCells"/>：
+    /// 部品コード / 品種 一格盖多行 → 那几行就是同一个值；横向合并不摊平，免得把部品名复制进别的列）。
+    ///
     /// 选表规则：工作簿里有名为「カメラ」的表就**只读这一张**（其余表是 <c>_表題入力</c> /
     /// <c>変更履歴</c> 这类输入表，混进来只会把「図番欄 / 承認者名欄」当成部品明细）；名字里带
     /// 「カメラ」的（「カメラ表」之类）也算；都没有时才退回「每张表都按上面那套 5 列标题找一遍」。
@@ -90,8 +107,8 @@ namespace CadPartSplitter
     ///   · 「自适应版式」（<see cref="CollectAdaptiveEntries"/>）：表头写的是**同义列名**
     ///     （<c>品名 / 品番 / 型式 / 特注内容 …</c>）时按「列角色」认列 ——
     ///     <c>I400Z10006.xls</c> 的「カメラ」表（<c>開発番号 / 品種 / 追加する部品セットの部品番号</c>
-    ///     3 列、大半行品番为空）靠这一层收出 2 条：<c>室内ドア 【NC】</c> → <c>MZC337</c>、
-    ///     <c>クローゼットドア 開き戸 【NC】</c> → <c>MZC□338</c>；
+    ///     3 列）靠这一层收出 15 条：<c>MZC337</c> 一格盖 R3~R15 的 13 行、<c>MZC□338</c> 一格盖
+    ///     R16~R17 的 2 行，续行沿用上一行的 部品コード（合并单元格的语义）；
     ///   · 「AI 判定与补足」（<c>--tz-ai</c>，默认关闭，见 <see cref="TzAiExtractor"/>）。
     ///
     /// 读取用 ExcelDataReader（只读，不依赖机器上装没装 Excel）：
@@ -141,6 +158,21 @@ namespace CadPartSplitter
         public const string QuantityKeyword = "員数";
 
         /// <summary>
+        /// 開発番号列（任意列）。部品表にこの列があるときだけ取る
+        /// （<c>I400Z10006.xls</c> の「カメラ」表：<c>I400/I402</c> / <c>I401</c> …）。
+        /// 1 格に <c>I400/I402</c> のように 2 つ書かれていることがある（= 2 つの開発番号）。
+        /// </summary>
+        public const string DevelopmentNumberKeyword = "開発番号";
+
+        /// <summary>
+        /// 表头里认哪些写法算「開発番号」列（表記ゆれ吸収用）。
+        /// </summary>
+        private static readonly string[] DevelopmentNumberAliases =
+        {
+            DevelopmentNumberKeyword, "開発No", "開発NO", "開発番号欄", "開発コード"
+        };
+
+        /// <summary>
         /// 表头里认哪些写法算「員数」列（与 <c>CmdSpecialProductCsvExporter</c> 的
         /// <c>QuantityHeaders</c> 同一套，另加 個数）。
         /// </summary>
@@ -157,11 +189,12 @@ namespace CadPartSplitter
 
         /// <summary>
         /// 写进 <c>特注品.json</c> 的 <c>columns</c> 与每条明细的字段顺序：
-        /// 五列 + 可选的 <c>員数</c>（与 MSIFAITOOLS 的特注品 CSV 列序一致）。
+        /// 五列 + 可选的 <c>員数</c> + 可选的 <c>開発番号</c>（与 MSIFAITOOLS 的特注品 CSV 列序一致）。
         /// </summary>
         private static readonly string[] OutputColumnNames =
         {
-            VarietyKeyword, PartNameKeyword, FrameKeyword, PartCodeKeyword, QuantityKeyword, SpecialSizeKeyword
+            VarietyKeyword, PartNameKeyword, FrameKeyword, PartCodeKeyword, QuantityKeyword, SpecialSizeKeyword,
+            DevelopmentNumberKeyword
         };
 
         /// <summary>特注品.json 里 <c>source</c> 字段：规则（5 列标题 / 分块版式）判出来的明细。</summary>
@@ -707,7 +740,7 @@ namespace CadPartSplitter
                               + produced + " 条明细"
                               + (stats.SkippedVarietyOnly > 0
                                      ? "（另有 " + stats.SkippedVarietyOnly
-                                       + " 行只有品種、没有部品コード → 没有追加部品セット，跳过）"
+                                       + " 行只有品種、上面也没有可沿用的部品コード → 没有追加部品セット，跳过）"
                                      : string.Empty)
                               + (stats.StrippedNotes > 0
                                      ? "（" + stats.StrippedNotes + " 条的 部品コード 末尾带注記 → 已剥掉）"
@@ -815,6 +848,7 @@ namespace CadPartSplitter
         /// <summary>
         /// 把当前表整张读成「行 × 列」的字符串表（空行也保留，行号才对应得上 Excel 的行号）。
         /// 单个格子读失败（损坏单元格）只让那一格变成空串，不打断整张表。
+        /// 读完把纵向合并单元格摊平（见 <see cref="ExpandMergedCells"/>）。
         /// </summary>
         private static List<string[]> ReadSheet(IExcelDataReader reader)
         {
@@ -844,7 +878,78 @@ namespace CadPartSplitter
                 rows.Add(row);
             }
 
+            ExpandMergedCells(reader, rows);
+
             return rows;
+        }
+
+        /// <summary>
+        /// 合并单元格摊平：Excel 的合并格只有左上角那一格有值，其余格读出来都是空。
+        /// <c>部品コード</c> / <c>品種</c> 一格跨多行的合并，意思就是这一段每一行都是那个值
+        /// （<c>I400Z10006.xls</c> 的「カメラ」表：部品番号 <c>MZC337</c> 一格盖 13 行、
+        /// <c>MZC□338</c> 一格盖 2 行，不摊平续行看起来就是「部品コード 为空」）——
+        /// 这里把最上面那格的值填回整段，下游按行读就跟 Excel 上看到的一样。
+        /// <para>
+        /// 只摊平<strong>单列纵向</strong>的合并（<c>FromColumn == ToColumn</c> 且跨行）：
+        /// 横向合并摊平会把左边那格的文字复制进右边的列（部品名跑进 追加対応特注寸法），
+        /// 而且按列读的时候左上角那格本来就读得到，横着的不需要动。续行本来有值的也不覆盖。
+        /// </para>
+        /// </summary>
+        private static void ExpandMergedCells(IExcelDataReader reader, List<string[]> rows)
+        {
+            if (rows == null || rows.Count == 0)
+                return;
+
+            CellRange[] merges;
+
+            try
+            {
+                merges = reader.MergeCells;
+            }
+            catch (NotSupportedException)
+            {
+                return;     // 这种格式不报合并单元格信息：按读到的值用就行
+            }
+            catch (InvalidOperationException)
+            {
+                return;
+            }
+
+            if (merges == null || merges.Length == 0)
+                return;
+
+            foreach (CellRange range in merges)
+            {
+                if (range.FromColumn != range.ToColumn || range.ToRow <= range.FromRow)
+                    continue;       // 横向合并 / 只有一格：不摊平
+
+                if (range.FromRow < 0 || range.FromRow >= rows.Count)
+                    continue;
+
+                int column = range.FromColumn;
+                string[] top = rows[range.FromRow];
+
+                if (top == null || column < 0 || column >= top.Length)
+                    continue;
+
+                string value = top[column];
+
+                if (string.IsNullOrEmpty(CsvFile.Normalize(value)))
+                    continue;
+
+                int last = Math.Min(range.ToRow, rows.Count - 1);
+
+                for (int r = range.FromRow + 1; r <= last; r++)
+                {
+                    string[] line = rows[r];
+
+                    if (line == null || column >= line.Length)
+                        continue;
+
+                    if (string.IsNullOrEmpty(CsvFile.Normalize(line[column])))
+                        line[column] = value;
+                }
+            }
         }
 
         /// <summary>
@@ -911,9 +1016,14 @@ namespace CadPartSplitter
 
                 int cursor = row + headerRows;
                 string lastVariety = string.Empty;
+                string lastDevelopment = string.Empty;
 
                 // 員数 是可选的第六列：表头里有「員数 / 数量 / 入数 / 個数」就取，没有就留空
                 int quantityColumn = FindQuantityColumn(grid, row, headerRows, columns);
+
+                // 開発番号 是可选的第七列：表头里有「開発番号」就取，没有就留空
+                int developmentColumn = FindDevelopmentNumberColumn(grid, row, headerRows, columns,
+                                                                    quantityColumn);
 
                 while (cursor < grid.Count)
                 {
@@ -946,6 +1056,14 @@ namespace CadPartSplitter
                     else
                         lastVariety = variety;
 
+                    string development = Cell(line, developmentColumn);
+
+                    // 開発番号 も同じ（縦結合セルの続き行は上の値を使う）
+                    if (string.IsNullOrEmpty(CsvFile.Normalize(development)))
+                        development = lastDevelopment;
+                    else
+                        lastDevelopment = development;
+
                     output.Add(new TzEntry
                     {
                         File          = fileName,
@@ -958,6 +1076,7 @@ namespace CadPartSplitter
                         PartCode      = partCode,
                         Quantity      = Cell(line, quantityColumn),
                         SpecialSize   = Cell(line, columns[4]),
+                        DevelopmentNumber = development,
                         Source        = SourceRule
                     });
 
@@ -1124,6 +1243,7 @@ namespace CadPartSplitter
                         PartCode      = partCode,
                         Quantity      = Cell(line, quantityColumn),
                         SpecialSize   = JoinCells(line, from, to, quantityColumn),
+                        DevelopmentNumber = string.Empty,
                         Source        = SourceRule
                     });
 
@@ -1188,7 +1308,10 @@ namespace CadPartSplitter
         /// </summary>
         private sealed class AdaptiveStats
         {
-            /// <summary>只有 品種、部品名 / 部品コード / 特注寸法 全空的行数 —— 这种行没有追加部品セット，不是特注明细。</summary>
+            /// <summary>
+            /// 只有 品種、部品名 / 部品コード / 特注寸法 全空的行数 —— 而且上面还没有可沿用的 部品コード
+            /// （第一条明细之前的那几行）时，这种行没有追加部品セット，不算特注明细。
+            /// </summary>
             public int SkippedVarietyOnly;
 
             /// <summary>部品コード 末尾带注記（<c>MZC□338（注２）</c> 这种）、已被剥掉的行数。</summary>
@@ -1207,8 +1330,12 @@ namespace CadPartSplitter
         /// …
         /// H101       クローゼットドア 開き戸 【NC】 MZC□338（注２）
         /// </code>
-        /// 表头里只有「品種」「…部品番号」两列能对上角色（開発番号 没有对应列，忽略），
-        /// 而且大半行的部品番号是空的 —— 那些行表示「这个 品種 没有追加部品セット」，不是明细。
+        /// 表头里「品種」「…部品番号」两列按列角色认，「開発番号」列按可选列（<see cref="DevelopmentNumberKeyword"/>）
+        /// 单独取（同一行の 開発番号 をそのまま <c>特注品.json</c> の <c>開発番号</c> に写す）。
+        /// 部品番号 一格盖着好几行（合并单元格 / 续行没写）：<c>MZC337</c> 盖 R3~R15（13 行）、
+        /// <c>MZC□338（注２）</c> 盖 R16~R17（2 行）—— 续行沿用上一行的 <c>部品コード</c>，
+        /// 15 行明细全部收下（没摊平的合并格由 <see cref="ExpandMergedCells"/> 摊平，
+        /// 报告里没写合并的续行也按「沿用上一行」处理）。
         ///
         /// 认表头：一行（或上下 2~3 行）里至少认出 2 个列角色，且其中必须有 部品名 或 部品コード ——
         /// 只有「寸法 / 備考」两个词的行不当表头，否则任何一张说明表都会被当成部品表；
@@ -1217,7 +1344,8 @@ namespace CadPartSplitter
         /// 收明细：空行 / 表头又出现一次 / 注記行（<c>※…</c>、<c>注）…</c>、带句読点的说明文、
         /// 超过 <see cref="AdaptiveCellMaxLength"/> 字）/ 品種・部品名・部品コード 三格全空 就收这一块；
         /// 品種 是纵向合并单元格时沿用上一行的值（与 5 列版式同一套做法）。
-        /// 只有 品種、其余列全空的行跳过并计数（记成明细会让下游以为这个 品種 是特注却拿不到品番）；
+        /// 只有 品種、其余列全空、而且上面还没有可沿用的 部品コード 的行跳过并计数
+        /// （记成明细会让下游以为这个 品種 是特注却拿不到品番）；
         /// 部品コード 末尾的注記（<c>（注２）</c>）剥掉，留下能对上的品番。
         /// </summary>
         /// <returns>这次收了几条明细。</returns>
@@ -1250,9 +1378,17 @@ namespace CadPartSplitter
 
                 int cursor = row + headerRows;
                 string lastVariety = string.Empty;
+                string lastPartCode = string.Empty;
+                string lastDevelopment = string.Empty;
 
                 // 員数 是可选的第六列：表头里有「員数 / 数量 / 入数 / 個数」就取，没有就留空
                 int quantityColumn = FindQuantityColumn(grid, row, headerRows, columns);
+
+                // 開発番号 是可选的第七列：表头里有「開発番号」就取，没有就留空
+                // （I400Z10006.xls の「カメラ」表は 開発番号 / 品種 / …部品番号 の 3 列。
+                //  5 列版式と同じく、縦結合セルの続き行は上の値を使う）
+                int developmentColumn = FindDevelopmentNumberColumn(grid, row, headerRows, columns,
+                                                                    quantityColumn);
 
                 while (cursor < grid.Count)
                 {
@@ -1269,6 +1405,15 @@ namespace CadPartSplitter
 
                     string partName = Cell(line, columns[RolePartName]);
                     string rawCode = Cell(line, columns[RolePartCode]);
+
+                    // 部品コード 是纵向合并单元格（或续行没写）：续行沿用上一行的值 ——
+                    // I400Z10006 的「カメラ」表 部品番号 一格盖 13 行（MZC337）/ 2 行（MZC□338），
+                    // 读出来只有最上面那行有值，不沿用就只剩 2 条明细（应为 15 条）
+                    if (CsvFile.Normalize(rawCode).Length == 0)
+                        rawCode = lastPartCode;
+                    else
+                        lastPartCode = rawCode;
+
                     string partCode = StripTrailingNote(rawCode);
                     string specialSize = Cell(line, columns[RoleSpecialSize]);
                     string variety = Cell(line, columns[RoleVariety]);
@@ -1293,8 +1438,16 @@ namespace CadPartSplitter
                     else
                         lastVariety = variety;
 
-                    // 只有 品種、其余列全空 = 这个 品種 没有追加部品セット（I400Z10006 的「カメラ」表
-                    // 明细 15 行里 13 行是这样）→ 不算特注明细，跳过
+                    string development = Cell(line, developmentColumn);
+
+                    // 開発番号 も同じ（縦結合セルの続き行は上の値を使う）
+                    if (string.IsNullOrEmpty(CsvFile.Normalize(development)))
+                        development = lastDevelopment;
+                    else
+                        lastDevelopment = development;
+
+                    // 只有 品種、其余列全空、而且上面还没有可沿用的 部品コード = 这个 品種 没有追加部品セット
+                    // → 不算特注明细，跳过（部品コード 有值的续行已经在上面的沿用里拿到了品番，走不到这里）
                     if (string.IsNullOrEmpty(CsvFile.Normalize(partName))
                         && string.IsNullOrEmpty(CsvFile.Normalize(partCode))
                         && string.IsNullOrEmpty(CsvFile.Normalize(specialSize)))
@@ -1316,6 +1469,7 @@ namespace CadPartSplitter
                         PartCode      = partCode,
                         Quantity      = Cell(line, quantityColumn),
                         SpecialSize   = specialSize,
+                        DevelopmentNumber = development,
                         Source        = SourceAdaptive
                     });
 
@@ -1805,6 +1959,81 @@ namespace CadPartSplitter
             }
 
             return -1;
+        }
+
+        /// <summary>
+        /// 在表头（<paramref name="height"/> 行）里找可选的「開発番号」列：先按整格等于
+        /// <see cref="DevelopmentNumberAliases"/> 里的写法找，再放宽到以它开头；
+        /// 已经属于那五列的格子、以及 <paramref name="quantityColumn"/>（員数 列）不会被当成 開発番号。
+        /// 表里没有这一列时返回 -1（= この表には開発番号がない）。
+        /// </summary>
+        private static int FindDevelopmentNumberColumn(List<string[]> grid, int startRow, int height,
+            int[] usedColumns, int quantityColumn)
+        {
+            return FindOptionalColumn(grid, startRow, height, DevelopmentNumberAliases, usedColumns,
+                                      quantityColumn);
+        }
+
+        /// <summary>
+        /// 在表头（<paramref name="height"/> 行）里找可选的列：先按整格等于别名找（pass 0），
+        /// 找不齐再放宽到以别名开头（pass 1）。已经占用的列（<paramref name="usedColumns"/> /
+        /// <paramref name="otherColumn"/>）不会被认。找不到返回 -1。
+        /// </summary>
+        private static int FindOptionalColumn(List<string[]> grid, int startRow, int height,
+            string[] aliases, int[] usedColumns, int otherColumn)
+        {
+            for (int pass = 0; pass <= 1; pass++)
+            {
+                for (int h = 0; h < height; h++)
+                {
+                    int row = startRow + h;
+
+                    if (row < 0 || row >= grid.Count)
+                        continue;
+
+                    string[] line = grid[row];
+
+                    if (line == null)
+                        continue;
+
+                    for (int c = 0; c < line.Length; c++)
+                    {
+                        if (c == otherColumn || IsUsedColumn(usedColumns, c))
+                            continue;
+
+                        if (MatchesOptionalAlias(CsvFile.Normalize(line[c]), aliases, pass))
+                            return c;
+                    }
+                }
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// 这一格是不是可选的列名：pass 0 = 整格相等，pass 1 = 以别名开头（且不止别名本身）。
+        /// 英文大小写不敏感（<c>開発No</c> / <c>開発NO</c>）。
+        /// </summary>
+        private static bool MatchesOptionalAlias(string normalizedCell, string[] aliases, int pass)
+        {
+            if (normalizedCell.Length == 0 || aliases == null)
+                return false;
+
+            for (int i = 0; i < aliases.Length; i++)
+            {
+                string alias = aliases[i];
+
+                if (string.Equals(normalizedCell, alias, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                if (pass == 1 && normalizedCell.Length > alias.Length
+                    && normalizedCell.StartsWith(alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -2300,7 +2529,9 @@ namespace CadPartSplitter
                 sb.AppendLine("      \"" + EscapeJson(FrameKeyword) + "\": \"" + EscapeJson(e.FrameKind) + "\",");
                 sb.AppendLine("      \"" + EscapeJson(PartCodeKeyword) + "\": \"" + EscapeJson(e.PartCode) + "\",");
                 sb.AppendLine("      \"" + EscapeJson(QuantityKeyword) + "\": \"" + EscapeJson(e.Quantity) + "\",");
-                sb.AppendLine("      \"" + EscapeJson(SpecialSizeKeyword) + "\": \"" + EscapeJson(e.SpecialSize) + "\"");
+                sb.AppendLine("      \"" + EscapeJson(SpecialSizeKeyword) + "\": \"" + EscapeJson(e.SpecialSize) + "\",");
+                sb.AppendLine("      \"" + EscapeJson(DevelopmentNumberKeyword) + "\": \""
+                              + EscapeJson(e.DevelopmentNumber) + "\"");
                 sb.AppendLine("    }" + (i < items.Count - 1 ? "," : string.Empty));
             }
 

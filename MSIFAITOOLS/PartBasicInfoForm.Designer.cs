@@ -39,6 +39,7 @@ namespace MSIFAITOOLS
             this.btnSaveExcel = new System.Windows.Forms.Button();
             this.btnRefresh = new System.Windows.Forms.Button();
             this.btnAddRow = new System.Windows.Forms.Button();
+            this.btnSplitRow = new System.Windows.Forms.Button();
             this.btnDeleteRow = new System.Windows.Forms.Button();
             this.btnSave = new System.Windows.Forms.Button();
             this.btnPreviewPdf = new System.Windows.Forms.Button();
@@ -151,6 +152,8 @@ namespace MSIFAITOOLS
             this.dgvParts.CellClick += new System.Windows.Forms.DataGridViewCellEventHandler(this.DgvParts_CellClick);
             this.dgvParts.CellEndEdit += new System.Windows.Forms.DataGridViewCellEventHandler(this.DgvParts_CellEndEdit);
             this.dgvParts.CellMouseDown += new System.Windows.Forms.DataGridViewCellMouseEventHandler(this.DgvParts_CellMouseDown);
+            this.dgvParts.CellMouseLeave += new System.Windows.Forms.DataGridViewCellEventHandler(this.DgvParts_CellMouseLeave);
+            this.dgvParts.CellMouseMove += new System.Windows.Forms.DataGridViewCellMouseEventHandler(this.DgvParts_CellMouseMove);
             this.dgvParts.CellValueChanged += new System.Windows.Forms.DataGridViewCellEventHandler(this.DgvParts_CellValueChanged);
             this.dgvParts.ColumnWidthChanged += new System.Windows.Forms.DataGridViewColumnEventHandler(this.DgvParts_HidePartNameCandidates);
             this.dgvParts.CurrentCellChanged += new System.EventHandler(this.DgvParts_CurrentCellChanged);
@@ -166,6 +169,7 @@ namespace MSIFAITOOLS
             this.pnlFooter.Controls.Add(this.btnSaveExcel);
             this.pnlFooter.Controls.Add(this.btnRefresh);
             this.pnlFooter.Controls.Add(this.btnAddRow);
+            this.pnlFooter.Controls.Add(this.btnSplitRow);
             this.pnlFooter.Controls.Add(this.btnDeleteRow);
             this.pnlFooter.Controls.Add(this.btnSave);
             this.pnlFooter.Controls.Add(this.btnPreviewPdf);
@@ -186,10 +190,10 @@ namespace MSIFAITOOLS
             this.btnSaveExcel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnSaveExcel.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnSaveExcel.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnSaveExcel.Location = new System.Drawing.Point(280, 11);
+            this.btnSaveExcel.Location = new System.Drawing.Point(192, 11);
             this.btnSaveExcel.Name = "btnSaveExcel";
             this.btnSaveExcel.Size = new System.Drawing.Size(96, 30);
-            this.btnSaveExcel.TabIndex = 6;
+            this.btnSaveExcel.TabIndex = 7;
             this.btnSaveExcel.Text = "保存 Excel";
             this.btnSaveExcel.UseVisualStyleBackColor = false;
             this.btnSaveExcel.Click += new System.EventHandler(this.BtnSaveExcel_Click);
@@ -204,7 +208,7 @@ namespace MSIFAITOOLS
             this.btnRefresh.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnRefresh.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnRefresh.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnRefresh.Location = new System.Drawing.Point(384, 11);
+            this.btnRefresh.Location = new System.Drawing.Point(296, 11);
             this.btnRefresh.Name = "btnRefresh";
             this.btnRefresh.Size = new System.Drawing.Size(96, 30);
             this.btnRefresh.TabIndex = 0;
@@ -222,13 +226,31 @@ namespace MSIFAITOOLS
             this.btnAddRow.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnAddRow.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnAddRow.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnAddRow.Location = new System.Drawing.Point(488, 11);
+            this.btnAddRow.Location = new System.Drawing.Point(400, 11);
             this.btnAddRow.Name = "btnAddRow";
             this.btnAddRow.Size = new System.Drawing.Size(80, 30);
             this.btnAddRow.TabIndex = 1;
             this.btnAddRow.Text = "追加行";
             this.btnAddRow.UseVisualStyleBackColor = false;
             this.btnAddRow.Click += new System.EventHandler(this.BtnAddRow_Click);
+            // 
+            // btnSplitRow
+            // 
+            this.btnSplitRow.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.btnSplitRow.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(232)))), ((int)(((byte)(237)))), ((int)(((byte)(243)))));
+            this.btnSplitRow.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnSplitRow.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(199)))), ((int)(((byte)(208)))), ((int)(((byte)(219)))));
+            this.btnSplitRow.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(217)))), ((int)(((byte)(226)))), ((int)(((byte)(236)))));
+            this.btnSplitRow.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnSplitRow.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
+            this.btnSplitRow.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
+            this.btnSplitRow.Location = new System.Drawing.Point(488, 11);
+            this.btnSplitRow.Name = "btnSplitRow";
+            this.btnSplitRow.Size = new System.Drawing.Size(80, 30);
+            this.btnSplitRow.TabIndex = 2;
+            this.btnSplitRow.Text = "分割行";
+            this.btnSplitRow.UseVisualStyleBackColor = false;
+            this.btnSplitRow.Click += new System.EventHandler(this.BtnSplitRow_Click);
             // 
             // btnDeleteRow
             // 
@@ -243,7 +265,7 @@ namespace MSIFAITOOLS
             this.btnDeleteRow.Location = new System.Drawing.Point(576, 11);
             this.btnDeleteRow.Name = "btnDeleteRow";
             this.btnDeleteRow.Size = new System.Drawing.Size(80, 30);
-            this.btnDeleteRow.TabIndex = 2;
+            this.btnDeleteRow.TabIndex = 3;
             this.btnDeleteRow.Text = "删除行";
             this.btnDeleteRow.UseVisualStyleBackColor = false;
             this.btnDeleteRow.Click += new System.EventHandler(this.BtnDeleteRow_Click);
@@ -261,7 +283,7 @@ namespace MSIFAITOOLS
             this.btnSave.Location = new System.Drawing.Point(664, 11);
             this.btnSave.Name = "btnSave";
             this.btnSave.Size = new System.Drawing.Size(88, 30);
-            this.btnSave.TabIndex = 3;
+            this.btnSave.TabIndex = 4;
             this.btnSave.Text = "保存";
             this.btnSave.UseVisualStyleBackColor = false;
             this.btnSave.Click += new System.EventHandler(this.BtnSave_Click);
@@ -279,7 +301,7 @@ namespace MSIFAITOOLS
             this.btnPreviewPdf.Location = new System.Drawing.Point(760, 11);
             this.btnPreviewPdf.Name = "btnPreviewPdf";
             this.btnPreviewPdf.Size = new System.Drawing.Size(100, 30);
-            this.btnPreviewPdf.TabIndex = 4;
+            this.btnPreviewPdf.TabIndex = 5;
             this.btnPreviewPdf.Text = "预览 PDF";
             this.btnPreviewPdf.UseVisualStyleBackColor = false;
             this.btnPreviewPdf.Click += new System.EventHandler(this.BtnPreviewPdf_Click);
@@ -298,7 +320,7 @@ namespace MSIFAITOOLS
             this.btnClose.Location = new System.Drawing.Point(868, 11);
             this.btnClose.Name = "btnClose";
             this.btnClose.Size = new System.Drawing.Size(96, 30);
-            this.btnClose.TabIndex = 5;
+            this.btnClose.TabIndex = 6;
             this.btnClose.Text = "关闭";
             this.btnClose.UseVisualStyleBackColor = false;
             this.btnClose.Click += new System.EventHandler(this.BtnClose_Click);
@@ -340,6 +362,7 @@ namespace MSIFAITOOLS
         private System.Windows.Forms.DataGridView dgvParts;
         private System.Windows.Forms.Panel pnlFooter;
         private System.Windows.Forms.Button btnAddRow;
+        private System.Windows.Forms.Button btnSplitRow;
         private System.Windows.Forms.Button btnDeleteRow;
         private System.Windows.Forms.Button btnSave;
         private System.Windows.Forms.Button btnRefresh;

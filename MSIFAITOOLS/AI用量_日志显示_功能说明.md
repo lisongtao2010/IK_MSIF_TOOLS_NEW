@@ -24,7 +24,7 @@
 
 | 调用方式 | 取用量的位置 | 说明 |
 |----------|--------------|------|
-| 云端接口（OpenAI 兼容 `/chat/completions`） | 响应 JSON 的 `usage` | `prompt_tokens` / `completion_tokens` / `total_tokens`；明细 `prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`（有就显示「缓存 / 思考」） |
+| 云端接口（OpenAI 兼容 `/chat/completions`） | 响应 JSON 的 `usage` | `prompt_tokens` / `completion_tokens` / `total_tokens`；明细 `prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`（有就显示「缓存 / 思考」）。Cloudflare（Workers AI 的 `/ai/v1/chat/completions`）返回的也是同一种 OpenAI 格式；万一走原生 `/ai/run`（`result.response`），用量取 `result.usage` |
 | 本机 Claude Code CLI | `claude -p --output-format json` 的 `usage` / `total_cost_usd` | 输入 = `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`，输出 = `output_tokens`；有费用时附带「费用 $0.xxxx」 |
 
 > Claude CLI 兼容性：若本机 CLI 不认识 `--output-format json`（旧版本），

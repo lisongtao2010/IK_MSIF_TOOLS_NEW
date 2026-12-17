@@ -220,6 +220,7 @@ Form1（主窗口）
 | 项 | 值 |
 |----|----|
 | 协议 | OpenAI 兼容 `POST {BaseUrl}/chat/completions`（`Authorization: Bearer <ApiKey>`） |
+| Cloudflare（`AiProvider=cloudflare`） | **端点按令牌类型自动选**：`cfut_` 令牌 → 网关统一入口 `POST https://gateway.ai.cloudflare.com/v1/<账号>/<网关>`（`cf-aig-authorization: Bearer cfut_…`，请求体是「步骤数组」）；普通 Cloudflare API 令牌（Account › Workers AI › Read）→ `POST https://api.cloudflare.com/client/v4/accounts/<账号>/ai/v1/chat/completions`（`Authorization` + `cf-aig-gateway-id: <网关 ID>`）。只有 AI Gateway 权限的令牌打账号级端点会返回 401 / 10000 |
 | 超时 | `AiTimeoutSeconds`（默认 **180 秒**） |
 | 自动重试 | **最多 3 次**，仅对「超时 / 网络错误 / 429 / 5xx」，间隔 2s、4s |
 | 其它错误（4xx 等） | 不重试，直接抛出 → 该図番失败 |
@@ -385,13 +386,50 @@ H310-三方枠：需要判定 23 行（部材名 空 0 行 / その他 5 行 / �
 
 | 项 | 环境变量 | App.config | 默认值 |
 |----|----------|------------|--------|
-| 密钥 | `MSIF_AI_API_KEY` | `AiApiKey` | （空 → **接口地址 = 下面的默认地址时自动用内置测试密钥** `AiApiOptions.DefaultApiKey`；换成别的地址则为空，按钮直接拒绝运行） |
-| 接口地址 | `MSIF_AI_BASE_URL` | `AiBaseUrl` | `https://api-ap-southeast-1.modelarts-maas.com/v2` |
-| 模型 | `MSIF_AI_MODEL` | `AiModel` | `deepseek-v4.1-flash-1017` |
+| 调用方式 | `MSIF_AI_PROVIDER` | `AiProvider` | `api`（可写 `cloudflare` / `claude-cli`） |
+| 密钥 | `MSIF_AI_API_KEY` | `AiApiKey` | （空 → **接口地址 = 该提供方的内置地址时自动用内置密钥**：ModelArts → `AiApiOptions.DefaultApiKey`，Cloudflare → `CloudflareDefaultApiToken`（`cfut_…`）；换成别的地址则为空，按钮直接拒绝运行） |
+| 接口地址 | `MSIF_AI_BASE_URL` | `AiBaseUrl` | `https://api-ap-southeast-1.modelarts-maas.com/v2`（`AiProvider=cloudflare` 时默认 `https://api.cloudflare.com/client/v4/accounts/<账号>/ai/v1`） |
+| 模型 | `MSIF_AI_MODEL` | `AiModel` | `deepseek-v4.1-flash-1017`（`AiProvider=cloudflare` 时默认 `workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017`） |
+| Cloudflare 网关 ID | `MSIF_AI_GATEWAY_ID` | `AiGatewayId` | `lixil-living-bom-extract-ai-gateway`（只在 `AiProvider=cloudflare` 且接口地址是内置 Cloudflare 地址时；留空 = 不加 `cf-aig-gateway-id`，走 default 网关） |
 | 超时（秒） | `MSIF_AI_TIMEOUT_SECONDS` | `AiTimeoutSeconds` | `180` |
 
-**内置测试密钥兜底**（`AiApiOptions.TryApplyBuiltInApiKey`）：凡是从上面三级都读不到密钥 **且** 接口地址（去末尾 `/`、忽略大小写后）正好是 `https://api-ap-southeast-1.modelarts-maas.com/v2`，就用 `DefaultApiKey`（ModelArts 试用期的测试 Key）。目的是：发布包被 `Publish-Signed.ps1 -SecretMode` 清空 `AiApiKey` 之后，AI 分析仍然能用。【AI 设置】画面的状态行会显示「密钥未配置，已自动使用内置测试密钥」。把接口地址改成 OpenAI 官方 / DeepSeek / 本地 Ollama 之类，这个 Key 就不会带出去。
+**Cloudflare 选项**（`AiProvider=cloudflare`，【AI 设置】里的第 2 个「调用方式」）：
+Cloudflare 有**两套端点、两套认证头**，`AiApiOptions` 的构造函数按密钥类型自动选（`ChatCompletionClient.SendOnce` 按域名配头）：
 
+| 密钥 | 端点 | 认证头 | 请求体 | 模型写法 |
+|------|------|--------|--------|----------|
+| **`cfut_` 开头**（AI Gateway 的 Authenticated Gateway 令牌，**只有 AI Gateway 权限**） | `POST https://gateway.ai.cloudflare.com/v1/<账号>/<网关>`（网关统一入口 Universal endpoint） | `cf-aig-authorization: Bearer cfut_…`（**不发** `cf-aig-gateway-id`，网关已经在路径里） | 「步骤数组」：`[{"provider":"compat","endpoint":"chat/completions","headers":{"content-type":"application/json"},"query":{…OpenAI 聊天请求体…}}]` | `workers-ai/@cf/deepseek-ai/…` |
+| 普通 Cloudflare API 令牌（**Account › Workers AI · Read** 权限） | `POST https://api.cloudflare.com/client/v4/accounts/<账号>/ai/v1/chat/completions` | `Authorization: Bearer …` + `cf-aig-gateway-id: <网关 ID>` | OpenAI 聊天请求体 | `@cf/deepseek-ai/…` |
+
+- 为什么网关走「步骤数组」：这是 `ai-gateway-provider`（`createAiGateway({ accountId, gateway, apiKey })` +
+  `createUnified()`）实测可用的请求写法；网关内部再把它转成
+  `…/v1/<账号>/<网关>/compat/chat/completions` 发给 Workers AI。见
+  `ChatCompletionClient.BuildRequestBody` / `AiApiOptions.IsCloudflareGatewayUniversal`。
+- 为什么必须分流：官方文档写明 `/accounts/{account_id}/ai/*` 端点需要 Workers AI 权限，
+  **“A token that holds only an AI Gateway permission returns 401 with error code 10000”** ——
+  也就是 `cfut_` 令牌打账号级 REST 一定 401。所以密钥是 `cfut_` 开头、地址又是 `…/ai/v1` 时，
+  请求地址会自动改写成网关统一入口（【AI 设置】里的输入不用改；状态行 /【测试连接】显示的是实际地址）。
+- 已在地址里写网关域名（`https://gateway.ai.cloudflare.com/v1/<账号>/<网关>`，带 `/compat`、
+  `/compat/chat/completions` 也行）时统一整理成不带尾巴的统一入口地址。
+- 接口地址允许直接粘资料里的 `https://api.cloudflare.com/client/v4/accounts/<账号>/ai/run`，
+  `AiApiOptions.NormalizeCloudflareBaseUrl` 会整理成 `…/ai/v1`。
+- 模型名也会按端点自动整理：`api.cloudflare.com/…/ai/v1` 用 `@cf/deepseek-ai/…`，
+  网关地址用 `workers-ai/@cf/deepseek-ai/…`（`ChatCompletionClient.NormalizeModelForEndpoint`）。
+- 注意：网关请求的 `Content-Type` 只能是 `application/json`，**不能带 `charset=utf-8`** ——
+  带了网关会返回 `502 / 2006 The provider did not return a valid response`（已实测复现；
+  正文仍是 UTF-8 字节，不需要声明 charset）。
+- 前提：走网关时，该网关在 Cloudflare 控制台把 **Workers AI Billing** 设为 **Unified billing**（统一计费）——
+  没设的话 Workers AI 会返回 `2044 / provider credentials required` 之类的错误，日志里能看到原文。
+- 401 时 `ChatCompletionClient.BuildCloudflareAuthHint` 会追加排查提示
+  （令牌要出自该网关的 Settings → Create authentication token / 网关 ID 与令牌所属网关一致 / 账号 ID 一致）。
+
+**内置测试密钥兜底**（`AiApiOptions.TryApplyBuiltInApiKey`）：凡是从上面三级都读不到密钥 **且** 接口地址（去末尾 `/`、忽略大小写后）正好是 `https://api-ap-southeast-1.modelarts-maas.com/v2`，就用 `DefaultApiKey`（ModelArts 试用期的测试 Key）。`AiProvider=cloudflare` 时同理：地址正好是内置的 Cloudflare 地址就用 `CloudflareDefaultApiToken`（`cfut_…`）。目的是：发布包被 `Publish-Signed.ps1 -SecretMode` 清空 `AiApiKey` 之后，AI 分析仍然能用。【AI 设置】画面的状态行会显示「密钥未配置，已自动使用内置测试密钥 / 内置 Cloudflare 令牌」。把接口地址改成 OpenAI 官方 / DeepSeek / 本地 Ollama 之类，这些内置密钥就不会带出去。
+
+
+**串台的内置密钥**（`AiApiOptions.IsForeignBuiltInApiKey`）：调用方式选 Cloudflare 但密钥还是内置的 ModelArts 测试 Key（`DefaultApiKey`），或反过来 —— 多半是切换调用方式时密钥框旧值没被替换就保存了。
+- 这种密钥打到当前端点必然 401（Cloudflare 会返回 `401 / 10000 Authentication error`），所以**一律当「没填」处理**：`TryApplyBuiltInApiKey` 里先清空再走内置密钥兜底（只在该提供方的内置地址下兜底），构造函数里 Cloudflare 模式则直接换成内置 `cfut_` 令牌（受 `IsBuiltInKeyAllowed` 开关约束）。
+- **反方向不会自动补 ModelArts 测试 Key**（避免把内置 Key 带到用户自填的第三方地址上）：云端接口模式拿到 `cfut_` 令牌且地址不是内置地址时视为未配置。
+- 【AI 设置】里切换调用方式时会把内置 ModelArts 测试 Key 换成内置 `cfut_` 令牌；保存 / 测试前 `BuildSettings` 也会拦下串台的内置密钥并提示。
 
 【AI 设置】画面的配置写在 `%APPDATA%\MSIFAITOOLS\ai-settings.json`，**保存后立即生效**，不必重启。
 

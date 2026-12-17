@@ -31,9 +31,20 @@ namespace MSIFAITOOLS
     /// （<b>非模态</b>：开着也能操作本画面；选中别的格子时自动收起。候选列表像输入法那样每项带编号，按 1～9 / 0 或单击就立刻写进这一格）。
     /// 窗口里按同一行的「部品名」（<c>colPartName</c>）去置换表
     /// （SQL Server 表 <c>genpin.dbo.T_M_MergeName</c>）查到的部材名排在<b>第 1 号</b>，按 <c>1</c> 就写入。
+    /// 「部品コード」这一格单击时打开「选择部品コード」窗口 <see cref="PartCodePickerForm"/>
+    /// （同样非模态、带编号、按部品名 检索；见 <see cref="ShowPartCodePicker"/>）。
     /// 删除 / 追加行以<b>选中单元格所在的行</b>为基准（<see cref="GetSelectedRows"/>）。
-    /// <b>右键菜单</b>（Excel 那样）：在表格上点右键 →「在上方插入行」「在下方插入行」「删除行」，
+    /// <b>右键菜单</b>（Excel 那样）：在表格上点右键 →「在上方插入行」「在下方插入行」「分割行」「删除行」，
     /// 作用在右键的那一行上（见 <see cref="InitializePartsContextMenu"/>）。
+    /// 「分割行」（<see cref="SplitSelectedRow"/>）= 把选中的一行<b>复制成两行</b>（内容完全相同，
+    /// 新行插在下面），便于把一条明细拆成两条再分别修改。
+    /// </para>
+    ///
+    /// <para>
+    /// <b>「部品図番」</b>（<c>colPartDrawingNo</c>）和 <b>「参照元」</b>（<c>colSourceTag</c>）这两格：
+    /// 有值时显示成链接样式（蓝色字 + 下划线，鼠标悬停 = 手形光标），<b>按住 Alt 单击</b>才打开这一格的值对应的
+    /// PDF 预览（见 <see cref="OpenLinkPreview"/>）；<b>单纯单击</b>照常进入编辑 + 内容全选
+    /// （和别的列一样；按 F2 / 直接打字也能改）。
     /// </para>
     /// </summary>
     internal sealed partial class PartBasicInfoForm : Form
@@ -72,7 +83,7 @@ namespace MSIFAITOOLS
         private bool _editorPlaced;
 
         /// <summary>
-        /// 表格的右键菜单（Excel 那样）：<b>在上方插入行</b> / <b>在下方插入行</b> / <b>删除行</b>。
+        /// 表格的右键菜单（Excel 那样）：<b>在上方插入行</b> / <b>在下方插入行</b> / <b>分割行</b> / <b>删除行</b>。
         /// 由 <see cref="InitializePartsContextMenu"/> 用代码创建（这块表格的列本来就是代码建的）。
         /// </summary>
         private ContextMenuStrip _partsMenu;
@@ -82,6 +93,12 @@ namespace MSIFAITOOLS
 
         /// <summary>右键菜单「在下方插入行」：插到右键那一行的下面。</summary>
         private ToolStripMenuItem _menuInsertRowBelow;
+
+        /// <summary>
+        /// 右键菜单「分割行」：把右键那一行<b>复制成两行</b>（新行插在这一行下面，内容完全相同），
+        /// 作用与【分割行】按钮一样（<see cref="SplitSelectedRow"/>）。
+        /// </summary>
+        private ToolStripMenuItem _menuSplitRow;
 
         /// <summary>右键菜单「删除行」（选中多行时文字变成「删除选中的 N 行」）。</summary>
         private ToolStripMenuItem _menuDeleteRow;
@@ -154,6 +171,17 @@ namespace MSIFAITOOLS
         private Font _relatedYoryoBoldFont;
 
         /// <summary>
+        /// 链接列（「部品図番」/「参照元」）有值时单元格的文字颜色：链接蓝（超链接的样子，见 <see cref="ApplyLinkColumnStyles"/>）。
+        /// </summary>
+        private static readonly Color LinkColumnForeColor = Color.FromArgb(0, 102, 204);
+
+        /// <summary>
+        /// 链接列（「部品図番」/「参照元」）的下划线字体（整个画面共用一个，<see cref="OnFormClosed"/> 里释放；
+        /// 第一次用到时按表格字体生成）：有值的格子用它（蓝色 + 下划线 = 链接样式，见 <see cref="ApplyLinkColumnStyles"/>）。
+        /// </summary>
+        private Font _linkColumnFont;
+
+        /// <summary>
         /// 「部材名」列的名字（<c>colMemberName</c>）：多值用 <c>|</c> 连接的那一列，
         /// 单击时打开「选择部材名」窗口（<see cref="MemberNamePickerForm"/>）。
         /// </summary>
@@ -173,6 +201,19 @@ namespace MSIFAITOOLS
         /// （<c>DL_BuhinBuzaiMapping.BuhinCd</c> = 这一列 → <c>BuzaiName</c>，推荐项里排最前）。
         /// </summary>
         private const string PartCodeColumnName = "colPartCode";
+
+        /// <summary>
+        /// 「部品図番」列的名字（<c>colPartDrawingNo</c>）：有值时<b>按住 Alt 单击</b>这一格 =
+        /// 打开该部品図番对应的 PDF 预览（见 <see cref="OpenLinkPreview"/>）；单纯单击 = 普通编辑。
+        /// </summary>
+        private const string PartDrawingNoColumnName = "colPartDrawingNo";
+
+        /// <summary>
+        /// 「参照元」列的名字（<c>colSourceTag</c>）：有值时和「部品図番」一样显示成链接样式，
+        /// <b>按住 Alt 单击</b>这一格 = 打开该参照元（図番）对应的 PDF 预览（见 <see cref="OpenLinkPreview"/>）；
+        /// 单纯单击 = 普通编辑。
+        /// </summary>
+        private const string SourceTagColumnName = "colSourceTag";
 
         /// <summary>
         /// 部材部品マスタ（部材名 → 部品名）索引：给「选择部材名」窗口当候选列表用。
@@ -195,6 +236,20 @@ namespace MSIFAITOOLS
         /// 所以记单元格引用而不是行号；行被删掉 / 换了図番以后引用会失效，写之前会再校验一次。
         /// </summary>
         private DataGridViewCell _memberNamePickerCell;
+
+        /// <summary>
+        /// 「选择部品コード」窗口（<see cref="PartCodePickerForm"/>，<b>非模态</b>）：
+        /// 点「部品コード」单元格时打开，按同一行的「部品名」检索部品コード；
+        /// 单击候选项就立刻写回当前「部品コード」单元格。
+        /// 当前格换成「部品コード」以外的单元格时自动隐藏（见 <see cref="DgvParts_CurrentCellChanged"/>）。
+        /// </summary>
+        private PartCodePickerForm _partCodePicker;
+
+        /// <summary>
+        /// 「选择部品コード」窗口这次要写入的单元格：窗口是非模态的，期间可能换行 / 换格，
+        /// 所以记单元格引用而不是行号；行被删掉 / 换了図番以后引用会失效，写之前会再校验一次。
+        /// </summary>
+        private DataGridViewCell _partCodePickerCell;
 
         /// <summary>
         /// 整行背景色（淡绿色）：这一行来自 <b>アッセンブリ図</b> 自身的部品表
@@ -411,8 +466,9 @@ namespace MSIFAITOOLS
                 return;
             }
 
-            // 换図番后表格会整个重填：先关掉「选择部材名」窗口，免得写到下一个図番的行上
+            // 换図番后表格会整个重填：先关掉「选择部材名」「选择部品コード」窗口，免得写到下一个図番的行上
             CloseMemberNamePicker();
+            ClosePartCodePicker();
 
             string newPath = pdfFilePath == null ? string.Empty : pdfFilePath.Trim();
             bool drawingChanged = !string.Equals(_pdfPath, newPath, StringComparison.OrdinalIgnoreCase);
@@ -580,6 +636,7 @@ namespace MSIFAITOOLS
         /// 它在列集合里仍放在最后（<see cref="PopulateParts"/> / <c>InsertBlankRow</c> 的位置参数不用改），
         /// 只靠 <c>DisplayIndex = 0</c> + <c>Frozen</c> 显示在最左侧。
         /// 除「行号」「数据来源」「登录时间」以外均可编辑；「校验状态」为下拉选择。
+        /// 规格品（「特注」不是 1 / 特注品）的「切断寸法」不可编辑（见 <see cref="IsCutSizeEditableRow"/>）。
         /// 「参照元」画面上可以手工编辑，但<b>登录数据库时统一写成「図番」的前 10 位</b>
         /// （见 <see cref="PartBasicInfoRepository.ReferenceTagLength"/> 与 <c>ResolveReferenceTag</c>），
         /// 保存后画面重新载入会显示回「図番」的前 10 位。
@@ -598,9 +655,18 @@ namespace MSIFAITOOLS
             AddColumn("colFrameKind", "区分", 66, DataGridViewContentAlignment.MiddleCenter, false);
             AddColumn("colQuantity", "数量", 56, DataGridViewContentAlignment.MiddleCenter, false);
             AddColumn("colCutSize", "切断寸法", 100, DataGridViewContentAlignment.MiddleLeft, false);
+            // 表头提示：只有特注行（「特注」= 1 / 特注品）才需要输入切断寸法，规格品行只读
+            dgvParts.Columns["colCutSize"].HeaderCell.ToolTipText =
+                "只有「特注」= 1 或「特注品」的行需要输入「切断寸法」。\n" +
+                "规格品（「特注」为空 / 其它值）的「切断寸法」单元格不可编辑（单击只选中，不进入编辑）；\n" +
+                "把「特注」改成 1 或「特注品」后即可输入。";
             AddColumn("colPartCode", "部品コード", 102, DataGridViewContentAlignment.MiddleLeft, false);
             // 表头提示：说明「空值自动补」的两种颜色，以及「R/L 成对写法自动拆成 2 行」
             dgvParts.Columns["colPartCode"].HeaderCell.ToolTipText =
+                "点「部品コード」单元格 = 打开「选择部品コード」窗口（按这一行的「部品名」检索部品コード）：\n" +
+                "  打开时只列出这一行的推荐项（不列出全部记录）：在输入框里输入部品名 检索部品コード，\n" +
+                "  按 1～9（0 = 第 10 项）或单击候选项写入，\n" +
+                "  输入框里打列表里没有的部品コード 按 Enter 也可以直接写入；\n" +
                 "「部品コード」为空的格子：程序按「部品名」自动补值 ——\n" +
                 "  红底白字 = 从部材 mapping 表（DL_BuhinBuzaiMapping）取得的部品CD（请确认）\n" +
                 "  粉红色 = 从部品マスタ 推定的值（请确认）\n" +
@@ -612,10 +678,14 @@ namespace MSIFAITOOLS
             // 覆盖成「図番」的前 10 位（老数据库打开时也会把不等于该值的行改成同样的前 10 位），
             // 所以点【保存】后画面重新载入会显示回「図番」的前 10 位；
             // 来源分类看后面的「数据来源」列
-            AddColumn("colSourceTag", "参照元", 92, DataGridViewContentAlignment.MiddleCenter, false);
-            // 表头提示：说清楚「能改，但保存后会被 図番 前 10 位 覆盖」
-            dgvParts.Columns["colSourceTag"].HeaderCell.ToolTipText =
+            AddColumn(SourceTagColumnName, "参照元", 92, DataGridViewContentAlignment.MiddleCenter, false);
+            // 表头提示：说清楚链接样式 / 按住 Alt 单击打开 PDF，以及「能改，但保存后会被 図番 前 10 位 覆盖」
+            dgvParts.Columns[SourceTagColumnName].HeaderCell.ToolTipText =
                 "参照元 = 这一行的「図番」的前 10 位（登录数据库时由程序统一写入）。\n" +
+                "有值的格子显示成蓝色下划线（链接样式，鼠标悬停是手形光标）：\n" +
+                "  按住 Alt 单击这一格 = 打开该参照元（図番）对应的 PDF 预览（在当前 PDF 所在的文件夹里找；\n" +
+                "  同级的前缀文件夹（如 …\\アセンブリ図\\H467）里也会找；全角半角 / 连字符差异也能匹配）。\n" +
+                "  单纯单击 = 普通编辑；要改这一格：直接单击 / 按 F2 / 直接打字。\n" +
                 "画面上可以手工编辑（导出 Excel 用的是画面上的值），\n" +
                 "但点【保存】后会改回「図番」的前 10 位。";
             AddColumn("colHeightMin", "H下限", 64, DataGridViewContentAlignment.MiddleCenter, false);
@@ -627,7 +697,15 @@ namespace MSIFAITOOLS
 
             // ── 辅助列 ───────────────────────────────────────────────────
             AddColumn("colPage", "页码", 46, DataGridViewContentAlignment.MiddleCenter, false);
-            AddColumn("colPartDrawingNo", "部品図番", 118, DataGridViewContentAlignment.MiddleLeft, false);
+            AddColumn(PartDrawingNoColumnName, "部品図番", 118, DataGridViewContentAlignment.MiddleLeft, false);
+            // 表头提示：说明「按住 Alt 单击有值格 = 打开该部品図番对应的 PDF 预览」；单纯单击 = 普通编辑
+            dgvParts.Columns[PartDrawingNoColumnName].HeaderCell.ToolTipText =
+                "「部品図番」有值的格子显示成蓝色下划线（链接样式，鼠标悬停是手形光标）。\n" +
+                "这一行的「部品図番」有值时，按住 Alt 单击这一格 = 打开该部品図番对应的 PDF 预览\n" +
+                "（在当前 PDF 所在的文件夹里找：文件名 = 部品図番.pdf，或以部品図番开头的标题文件名；\n" +
+                "  如 H453U10002要領図.pdf、H467U10006_…要領図.PDF；全角半角 / 连字符差异也能匹配）。\n" +
+                "单纯单击 = 普通编辑；要改这一格：直接单击 / 按 F2 / 直接打字。\n" +
+                "要看回本图番的 PDF：点【预览 PDF】。";
             AddColumn("colBasicSize", "基本寸法", 100, DataGridViewContentAlignment.MiddleLeft, false);
             AddVerifyStatusColumn("colVerifyStatus", "校验状态", 88);
             AddColumn("colRemark", "备注", 170, DataGridViewContentAlignment.MiddleLeft, false);
@@ -700,9 +778,10 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 表格的右键菜单（Excel 那样）：<b>在上方插入行</b> / <b>在下方插入行</b> / <b>删除行</b>。
+        /// 表格的右键菜单（Excel 那样）：<b>在上方插入行</b> / <b>在下方插入行</b> / <b>分割行</b> / <b>删除行</b>。
         /// 作用对象 = 右键点到的行（右键时先把那一格设为当前选中格，见 <see cref="DgvParts_CellMouseDown"/>）；
-        /// 具体动作和按钮【追加行】/【删除行】完全一样（<see cref="InsertBlankRow"/> / <see cref="DeleteSelectedRows"/>），
+        /// 具体动作和按钮【追加行】/【分割行】/【删除行】完全一样
+        /// （<see cref="InsertBlankRow"/> / <see cref="SplitSelectedRow"/> / <see cref="DeleteSelectedRows"/>），
         /// 所以确认提示、未保存标记、序号重排都一致。
         /// </summary>
         private void InitializePartsContextMenu()
@@ -716,12 +795,16 @@ namespace MSIFAITOOLS
             _menuInsertRowBelow = new ToolStripMenuItem("在下方插入行");
             _menuInsertRowBelow.Click += MenuInsertRowBelow_Click;
 
+            _menuSplitRow = new ToolStripMenuItem("分割行");
+            _menuSplitRow.Click += MenuSplitRow_Click;
+
             _menuDeleteRow = new ToolStripMenuItem("删除行");
             _menuDeleteRow.Click += MenuDeleteRow_Click;
 
             _partsMenu.Items.Add(_menuInsertRowAbove);
             _partsMenu.Items.Add(_menuInsertRowBelow);
             _partsMenu.Items.Add(new ToolStripSeparator());
+            _partsMenu.Items.Add(_menuSplitRow);
             _partsMenu.Items.Add(_menuDeleteRow);
 
             // 每次弹出前按当前状态启用 / 禁用（一行都没有时不能删；还没有図番时什么都不能做）
@@ -740,6 +823,15 @@ namespace MSIFAITOOLS
         private void BtnAddRow_Click(object sender, EventArgs e)
         {
             InsertBlankRow(false);
+        }
+
+        /// <summary>
+        /// 【分割行】按钮：把选中行<b>复制成两行</b>（新行插在选中行的下方，各列内容完全相同），
+        /// 具体处理见 <see cref="SplitSelectedRow"/>。
+        /// </summary>
+        private void BtnSplitRow_Click(object sender, EventArgs e)
+        {
+            SplitSelectedRow();
         }
 
         /// <summary>
@@ -846,6 +938,98 @@ namespace MSIFAITOOLS
             {
                 dgvParts.BeginEdit(true);
             }
+        }
+
+        /// <summary>
+        /// 【分割行】按钮 / 右键菜单「分割行」：把选中行<b>复制成两行</b>——
+        /// 新行插在选中行的<b>下方</b>，各列内容 = 选中行原样复制（行号列由 <see cref="RenumberRows"/> 重排）。
+        /// <para>
+        /// 与 <see cref="InsertBlankRow"/> 的区别：那里插的是<b>空白行</b>（「番号」取表格里最大值 + 1），
+        /// 这里像 Excel 的「复制一行」，<b>整行原样复制</b>（番号 / 部品コード / 部材名 等全部沿用选中行），
+        /// 行的背景色、来源悬停提示、部品コード 的推定标记也一起复制。
+        /// </para>
+        /// <para>
+        /// 用途：一行要拆成两条明细（同一番号下不同部品コード / 部品名 等）时，先分割再改其中一行。
+        /// 保存时若两行的「页码 / 番号 / 部品コード」仍然完全相同，会被当作重复行提示修正
+        /// （见 <see cref="SaveParts"/> 的查重）—— 分割后请把其中一行改成实际内容。
+        /// </para>
+        /// </summary>
+        private void SplitSelectedRow()
+        {
+            if (_drawingNo.Length == 0)
+            {
+                ShowMessage("无法从 PDF 文件名解析出図番，不能分割部品信息。", "提示",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            dgvParts.EndEdit();
+
+            // 参照行 = 最靠下的选中行；没有选中的行时取当前单元格所在行（同【追加行】的取法）
+            DataGridViewRow source = GetInsertAnchorRow(true);
+
+            if (source == null || source.IsNewRow)
+            {
+                ShowMessage("请先选中要分割的行。", "提示",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            int insertIndex = source.Index + 1;
+
+            // 按「列集合顺序」逐列复制（列由 InitializePartsGrid 用代码创建，共 22 列；
+            // 「行号」列就在最后，随后交给 RenumberRows 统一重排，所以不用单独处理）
+            object[] values = new object[dgvParts.Columns.Count];
+
+            for (int index = 0; index < dgvParts.Columns.Count; index++)
+            {
+                values[index] = source.Cells[index].Value;
+            }
+
+            _suppressGridEvents = true;
+            DataGridViewRow row;
+
+            try
+            {
+                dgvParts.Visible = true;
+                lblEmpty.Visible = false;
+
+                dgvParts.Rows.Insert(insertIndex, values);
+
+                row = dgvParts.Rows[insertIndex];
+
+                // 来源信息（悬停提示里的来源 PDF / 处理流程）、背景色、部品コード 推定标记都跟原行一样；
+                // Tag 只用于显示（保存时只读），两行共用同一个 PartBasicInfo 对象没有问题
+                row.Tag = source.Tag;
+                ApplyRowStyle(row);
+
+                // 单元格级样式也一并复制（「部品コード」的红底白字 / 粉红、「校验状态」= 坐标不符 的红底白字等，
+                // 这些是单个单元格的 Style，Rows.Insert 只复制值、不复制样式）。
+                // 「行号」列除外 —— 它由 RenumberRows / ApplyRelatedYoryoHighlight 统一维护；
+                // Clone 出来各用各的样式对象，改一行不会连带改另一行。
+                for (int index = 0; index < dgvParts.Columns.Count; index++)
+                {
+                    if (dgvParts.Columns[index].Name == RowNumberColumnName || !source.Cells[index].HasStyle)
+                    {
+                        continue;
+                    }
+
+                    row.Cells[index].Style = (DataGridViewCellStyle)source.Cells[index].Style.Clone();
+                }
+
+                // 当前格放到新行的「部品名」：分割后多半要改这一行，直接接着编辑
+                dgvParts.CurrentCell = row.Cells[PartNameColumnName];
+            }
+            finally
+            {
+                _suppressGridEvents = false;
+            }
+
+            SetDirty(true);
+            RenumberRows();
+
+            // 当前行换成了复制出来的新行（与原行同来源）→ 关联要領図行 行号重新标红加粗
+            ApplyRelatedYoryoHighlight();
         }
 
         /// <summary>
@@ -1037,8 +1221,15 @@ namespace MSIFAITOOLS
             DeleteSelectedRows();
         }
 
+        /// <summary>右键菜单「分割行」：把选中行复制成两行（和【分割行】按钮一样）。</summary>
+        private void MenuSplitRow_Click(object sender, EventArgs e)
+        {
+            SplitSelectedRow();
+        }
+
         /// <summary>
-        /// 右键菜单打开前：按当前状态启用 / 禁用各项，并把「删除行」的文字换成这次要删的行数。
+        /// 右键菜单打开前：按当前状态启用 / 禁用各项，并把「删除行」的文字换成这次要删的行数
+        /// （「分割行」没有选中行 / 没有図番 时置灰，提示文字说明会把第几行复制成两行）。
         /// </summary>
         private void PartsMenu_Opening(object sender, CancelEventArgs e)
         {
@@ -1053,16 +1244,24 @@ namespace MSIFAITOOLS
             _menuDeleteRow.Enabled = hasDrawingNo && targetRowCount > 0;
             _menuDeleteRow.Text = targetRowCount > 1 ? "删除选中的 " + targetRowCount + " 行" : "删除行";
 
+            // 分割行：要有图番（新行保存时要写库）并且选中了行（要把那一行复制成两行）
+            _menuSplitRow.Enabled = hasDrawingNo && targetRowCount > 0;
+
             DataGridViewRow anchorAbove = GetInsertAnchorRow(false);
             DataGridViewRow anchorBelow = GetInsertAnchorRow(true);
 
+            // 提示文字每次都经 UiText.Translate：带 {0} 的句子按模板查日语（中文界面原样返回）
+            _menuSplitRow.ToolTipText = anchorBelow == null
+                ? UiText.Translate("请先选中要分割的行")
+                : UiText.Translate("把第 " + (anchorBelow.Index + 1) + " 行复制成两行（内容相同，新行插在下面）");
+
             _menuInsertRowAbove.ToolTipText = anchorAbove == null
-                ? "追加到表格末尾（没有选中行）"
-                : "在第 " + (anchorAbove.Index + 1) + " 行的上方插入一行空白行";
+                ? UiText.Translate("追加到表格末尾（没有选中行）")
+                : UiText.Translate("在第 " + (anchorAbove.Index + 1) + " 行的上方插入一行空白行");
 
             _menuInsertRowBelow.ToolTipText = anchorBelow == null
-                ? "追加到表格末尾（没有选中行）"
-                : "在第 " + (anchorBelow.Index + 1) + " 行的下方插入一行空白行";
+                ? UiText.Translate("追加到表格末尾（没有选中行）")
+                : UiText.Translate("在第 " + (anchorBelow.Index + 1) + " 行的下方插入一行空白行");
         }
 
         /// <summary>
@@ -1576,6 +1775,26 @@ namespace MSIFAITOOLS
                 return;
             }
 
+            ShowPreviewDocument(_pdfPath, activatePreview);
+        }
+
+        /// <summary>
+        /// 在 PDF 预览窗口里显示指定的 PDF（窗口没开就创建并按当前屏幕摆好，已开就切换文档）。
+        /// <see cref="ShowPreviewWindow"/> 用它显示本画面「図番」的 PDF；
+        /// 单击「部品図番」/「参照元」单元格时用它显示那一格对应的 PDF（见 <see cref="OpenLinkPreview"/>）。
+        /// </summary>
+        /// <param name="pdfPath">要显示的 PDF 完整路径（必须已存在）。</param>
+        /// <param name="activatePreview">
+        /// true = 把预览窗口提到最前（点【预览 PDF】/ 点「部品図番」/ 点「参照元」时为 true）；
+        /// false = 不抢焦点（随本画面自动打开时）。
+        /// </param>
+        private void ShowPreviewDocument(string pdfPath, bool activatePreview)
+        {
+            if (pdfPath.Length == 0 || !File.Exists(pdfPath))
+            {
+                return;
+            }
+
             bool created = _previewForm == null || _previewForm.IsDisposed;
 
             if (created)
@@ -1613,10 +1832,10 @@ namespace MSIFAITOOLS
                 _previewForm.Show();
             }
 
-            if (!string.Equals(_previewForm.CurrentPath, _pdfPath, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(_previewForm.CurrentPath, pdfPath, StringComparison.OrdinalIgnoreCase))
             {
                 // 换文档；activatePreview = false（随本画面自动打开）时不把预览窗口激活到前面
-                _previewForm.ShowPdf(_pdfPath, activatePreview);
+                _previewForm.ShowPdf(pdfPath, activatePreview);
             }
 
             if (activatePreview)
@@ -1706,6 +1925,11 @@ namespace MSIFAITOOLS
             if (currentCell == null || !IsMemberNameColumn(currentCell.OwningColumn))
             {
                 HideMemberNamePicker();
+            }
+
+            if (currentCell == null || !IsPartCodeColumn(currentCell.OwningColumn))
+            {
+                HidePartCodePicker();
             }
         }
 
@@ -2057,6 +2281,16 @@ namespace MSIFAITOOLS
             }
 
             ApplyVerifyStatusCellStyle(row);
+            // 规格品（不是特注行）的「切断寸法」不可输入：单元格设为只读，单击只选中不进入编辑
+            DataGridViewCell cutSizeCell = row.Cells["colCutSize"];
+
+            if (cutSizeCell != null)
+            {
+                cutSizeCell.ReadOnly = !IsCutSizeEditableRow(row);
+            }
+
+            // 「部品図番」/「参照元」有值的格子 = 链接样式（蓝色 + 下划线），空值 = 普通文字
+            ApplyLinkColumnStyles(row);
             ApplyRowToolTip(row);
             // ApplyRowToolTip 刚把整行来源提示写进了「部品コード」格；空白部品コード 的行原本还有
             // 「怎么从部品マスタ 推定」的说明，这里重设一次，避免被整行提示盖掉（见 ApplyPartCodeGuess）
@@ -2101,6 +2335,19 @@ namespace MSIFAITOOLS
         {
             return string.Equals(GetCellText(row, "colSpecialNote"), PartBasicInfo.SpecialNoteMark,
                 StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// 该行是否允许输入<b>切断寸法</b>：只有特注行（「特注」= <see cref="PartBasicInfo.SpecialNoteMark"/>（1）
+        /// 或 <see cref="PartBasicInfo.SpecialProductMark"/>（特注品））需要输入；
+        /// 规格品（其它行）不需要输入 → 「切断寸法」单元格设为只读。
+        /// </summary>
+        private static bool IsCutSizeEditableRow(DataGridViewRow row)
+        {
+            string value = GetCellText(row, "colSpecialNote").Trim();
+
+            return string.Equals(value, PartBasicInfo.SpecialNoteMark, StringComparison.Ordinal) ||
+                string.Equals(value, PartBasicInfo.SpecialProductMark, StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -2444,6 +2691,112 @@ namespace MSIFAITOOLS
             }
 
             return _relatedYoryoBoldFont;
+        }
+
+        /// <summary>
+        /// 链接列（「部品図番」/「参照元」）的下划线字体：整个画面只建一个（<see cref="OnFormClosed"/> 里释放），
+        /// 避免每行都 new 一个 Font（GDI 句柄越用越多）。
+        /// </summary>
+        private Font ResolveLinkColumnFont()
+        {
+            if (_linkColumnFont == null)
+            {
+                Font baseFont = dgvParts.Font ?? Control.DefaultFont;
+                _linkColumnFont = new Font(baseFont, FontStyle.Underline);
+            }
+
+            return _linkColumnFont;
+        }
+
+        /// <summary>
+        /// 给链接列（「部品図番」/「参照元」）的单元格上链接样式（不动整行背景）：
+        /// <b>有值</b> = 蓝色文字（<see cref="LinkColumnForeColor"/>）+ 下划线（按住 Alt 单击这格打开对应 PDF 预览，
+        /// 见 <see cref="OpenLinkPreview"/>）；<b>空值</b> = 普通文字（单击照常进入编辑）。
+        /// <para>
+        /// 样式挂在单元格的 <c>Style</c> 上（和「校验状态」「部品コード」的配色一样，单元格样式优先于行样式），
+        /// 整行背景色（淡绿 / 淡蓝 / 淡粉 / 淡紫）不变。
+        /// </para>
+        /// </summary>
+        /// <param name="row">要处理的行（<c>null</c> / 新增行时忽略）。</param>
+        private void ApplyLinkColumnStyles(DataGridViewRow row)
+        {
+            ApplyLinkColumnStyle(row, PartDrawingNoColumnName);
+            ApplyLinkColumnStyle(row, SourceTagColumnName);
+        }
+
+        /// <summary>
+        /// 只给一个链接列单元格上 / 去掉链接样式（见 <see cref="ApplyLinkColumnStyles"/>）：
+        /// 有值 → 蓝色 + 下划线；空值 → 恢复成普通文字（继承行 / 表格的字体和颜色）。
+        /// </summary>
+        /// <param name="row">要处理的行（<c>null</c> / 新增行时忽略）。</param>
+        /// <param name="columnName">链接列的名字（<see cref="PartDrawingNoColumnName"/> / <see cref="SourceTagColumnName"/>）。</param>
+        private void ApplyLinkColumnStyle(DataGridViewRow row, string columnName)
+        {
+            if (row == null || row.IsNewRow || row.DataGridView == null)
+            {
+                return;
+            }
+
+            DataGridViewColumn column = row.DataGridView.Columns[columnName];
+
+            if (column == null)
+            {
+                return;
+            }
+
+            DataGridViewCell cell = row.Cells[column.Index];
+
+            if (cell == null)
+            {
+                return;
+            }
+
+            if (GetCellText(row, columnName).Length > 0)
+            {
+                cell.Style.ForeColor = LinkColumnForeColor;
+                cell.Style.Font = ResolveLinkColumnFont();
+            }
+            else
+            {
+                // 空值 → 恢复普通文字（继承行 / 表格的字体和颜色）
+                cell.Style.ForeColor = Color.Empty;
+                cell.Style.Font = null;
+            }
+        }
+
+        /// <summary>
+        /// 鼠标在表格上移动：停在链接列（「部品図番」/「参照元」）有值的格子上 → 手形光标（和链接的样子一致），
+        /// 其它位置（空值格 / 别的列 / 表头）→ 恢复默认光标。
+        /// </summary>
+        private void DgvParts_CellMouseMove(object sender, DataGridViewCellMouseEventArgs e)
+        {
+            Cursor target = Cursors.Default;
+
+            if (e.RowIndex >= 0 && e.ColumnIndex >= 0 &&
+                e.RowIndex < dgvParts.Rows.Count && e.ColumnIndex < dgvParts.Columns.Count)
+            {
+                DataGridViewCell cell = dgvParts.Rows[e.RowIndex].Cells[e.ColumnIndex];
+
+                if (cell != null && cell.OwningColumn != null && IsLinkColumn(cell.OwningColumn) &&
+                    GetCellText(cell.OwningRow, cell.OwningColumn.Name).Length > 0)
+                {
+                    target = Cursors.Hand;
+                }
+            }
+
+            if (dgvParts.Cursor != target)
+            {
+                dgvParts.Cursor = target;
+            }
+        }
+
+        /// <summary>鼠标离开单元格（移到表头 / 表格外）→ 手形光标恢复成默认光标。</summary>
+        private void DgvParts_CellMouseLeave(object sender, DataGridViewCellEventArgs e)
+        {
+            if (dgvParts.Cursor != Cursors.Default)
+            {
+                dgvParts.Cursor = Cursors.Default;
+            }
         }
 
         /// <summary>
@@ -2831,11 +3184,40 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
+        /// 主画面以外的入口（小机器人右键菜单的「退出程序」，见 <c>AiRobotButtonForm.ExitApplication</c>）
+        /// 要结束程序时，先确认本画面未保存的修改：
+        /// 「是」= 保存后退出、「否」= 放弃修改并退出、「取消」= 不退出。
+        /// <para>
+        /// 选「否」时把未保存标记清掉（<see cref="SetDirty"/>）：之后主画面关闭时本画面还会走
+        /// <see cref="OnFormClosing"/> → <see cref="ConfirmUnsavedChanges"/>，不清的话会再问一次。
+        /// </para>
+        /// </summary>
+        /// <returns>true = 可以退出；false = 用户选择「取消」（或保存失败），不要退出。</returns>
+        internal bool ConfirmBeforeExit()
+        {
+            dgvParts.EndEdit();
+
+            if (!ConfirmUnsavedChanges("退出程序"))
+            {
+                return false;
+            }
+
+            // 「否」= 放弃修改：清掉未保存标记，避免主画面关闭时（OnFormClosing）再问一次；
+            // 「是」保存成功后 SetDirty(false) 已经做过了，这里再调一次也无妨
+            SetDirty(false);
+
+            return true;
+        }
+
+        /// <summary>
         /// 单击单元格：只选中<b>这一格</b>（不再整行选中），并<b>直接进入编辑、把内容全选</b>
         /// （EditMode 是 <c>EditOnKeystrokeOrF2</c>，不手动 BeginEdit 的话要点两次才可以改）。
         /// <list type="bullet">
         ///   <item><b>右键</b>（<see cref="_rightClickInProgress"/>）→ 只弹右键菜单（插入行 / 删除行），不进入编辑；</item>
         ///   <item>「部材名」→ 打开「选择部材名」窗口（<see cref="ShowMemberNamePicker"/>），不进入普通编辑；</item>
+        ///   <item>「部品コード」→ 打开「选择部品コード」窗口（<see cref="ShowPartCodePicker"/>），不进入普通编辑；</item>
+        ///   <item>「部品図番」/「参照元」→ <b>按住 Alt 单击有值格</b>才打开这一格的值对应的 PDF 预览
+        ///         （<see cref="OpenLinkPreview"/>），不进入编辑；<b>单纯单击</b>（或空值）照常进入编辑；</item>
         ///   <item>「行号」（最左侧）→ <b>选中整行</b>（Excel 那样；按住 Ctrl 可多选），不进入编辑（见 <see cref="SelectWholeRow"/>）；</item>
         ///   <item>其它只读列（数据来源 / 登录时间）→ 只选中单元格；</item>
         ///   <item>其它列 → 选中 + 进入编辑 + 全选（再打一个字就替换掉原来的值）。</item>
@@ -2887,7 +3269,356 @@ namespace MSIFAITOOLS
                 return;
             }
 
+            if (IsPartCodeColumn(cell.OwningColumn))
+            {
+                // 部品コード 是「按部品名 从部品マスタ / 部材 mapping 里挑一个」的列 → 用选择窗口写
+                ShowPartCodePicker(cell);
+                return;
+            }
+
+            if (IsLinkColumn(cell.OwningColumn) &&
+                (Control.ModifierKeys & Keys.Alt) == Keys.Alt &&
+                OpenLinkPreview(cell.OwningRow, cell.OwningColumn))
+            {
+                // 「部品図番」/「参照元」：按住 Alt 单击有值格 = 打开对应的 PDF 预览
+                // （单纯单击不进来 = 照常编辑；空值时 OpenLinkPreview 返回 false，照常进入编辑）
+                return;
+            }
+
             BeginCellEditAndSelectAll(cell);
+        }
+
+        /// <summary>这一列是不是「部品図番」（<see cref="PartDrawingNoColumnName"/>）。</summary>
+        private static bool IsPartDrawingNoColumn(DataGridViewColumn column)
+        {
+            return column != null && string.Equals(column.Name, PartDrawingNoColumnName, StringComparison.Ordinal);
+        }
+
+        /// <summary>这一列是不是「参照元」（<see cref="SourceTagColumnName"/>）。</summary>
+        private static bool IsSourceTagColumn(DataGridViewColumn column)
+        {
+            return column != null && string.Equals(column.Name, SourceTagColumnName, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// 这一列是不是链接列（「部品図番」/「参照元」）：有值的格子显示链接样式（蓝色 + 下划线、手形光标），
+        /// 按住 Alt 单击打开对应 PDF 预览（见 <see cref="ApplyLinkColumnStyles"/> / <see cref="OpenLinkPreview"/>）。
+        /// </summary>
+        private static bool IsLinkColumn(DataGridViewColumn column)
+        {
+            return IsPartDrawingNoColumn(column) || IsSourceTagColumn(column);
+        }
+
+        /// <summary>
+        /// 按住 Alt 单击链接列（「部品図番」/「参照元」）单元格：<b>有值</b>就打开对应 PDF 预览。
+        /// <list type="bullet">
+        ///   <item>「部品図番」→ 在当前 PDF 所在的文件夹里找文件名 = 部品図番 / 以部品図番开头的 <c>.pdf</c>
+        ///         （见 <see cref="ResolvePartDrawingPdfPath"/>）；</item>
+        ///   <item>「参照元」→ 这是「図番」（前 10 位）：先按同样的规则在当前 PDF 所在的文件夹里找，
+        ///         找不到再去同级的前缀文件夹（如 <c>…\アセンブリ図\H467</c>）里找
+        ///         （见 <see cref="ResolveSourceTagPdfPath"/>）。</item>
+        /// </list>
+        /// <para>
+        /// 找不到对应的 PDF 时弹一次提示，不进入编辑（想改这一格：单纯单击 / 按 <c>F2</c> / 直接打字）。
+        /// 单元格为空时返回 <c>false</c>，调用方照常进入编辑（可直接输入）。
+        /// </para>
+        /// <para>
+        /// 预览复用本画面已有的 PDF 预览窗口（<see cref="_previewForm"/>）：点【预览 PDF】即可看回本图番的 PDF。
+        /// </para>
+        /// </summary>
+        /// <param name="row">Alt + 单击的单元格所在行。</param>
+        /// <param name="column">Alt + 单击的链接列（「部品図番」/「参照元」）。</param>
+        /// <returns>true = 已处理（这一格有值；不管 PDF 找没找到都不再进入编辑）；false = 空值 / 非链接列。</returns>
+        private bool OpenLinkPreview(DataGridViewRow row, DataGridViewColumn column)
+        {
+            if (!IsLinkColumn(column))
+            {
+                return false;
+            }
+
+            bool sourceTag = IsSourceTagColumn(column);
+            string columnName = sourceTag ? SourceTagColumnName : PartDrawingNoColumnName;
+            string value = GetCellText(row, columnName);
+
+            if (value.Length == 0)
+            {
+                return false;
+            }
+
+            string pdfPath = sourceTag ? ResolveSourceTagPdfPath(value) : ResolvePartDrawingPdfPath(value);
+
+            if (pdfPath == null)
+            {
+                string folder = ResolvePdfSearchFolder();
+                string message = sourceTag
+                    ? "找不到参照元「" + value + "」对应的 PDF 文件。\n搜索文件夹：" +
+                      (folder.Length == 0 ? UiText.T("(未指定)") : folder)
+                    : "找不到部品図番「" + value + "」对应的 PDF 文件。\n搜索文件夹：" +
+                      (folder.Length == 0 ? UiText.T("(未指定)") : folder);
+
+                ShowMessage(message, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return true;
+            }
+
+            // 把预览窗口切到那个 PDF 并提到最前（窗口没开时按现有规则创建 / 摆放）
+            ShowPreviewDocument(pdfPath, true);
+            return true;
+        }
+
+        /// <summary>
+        /// 「部品図番」对应的 PDF 完整路径：在<b>当前 PDF 所在的文件夹</b>（本画面的「図番」PDF 所在处；
+        /// 与主画面【分类结果】扫描的是同一个文件夹，只看这一层）里找对应的 <c>.pdf</c>。
+        /// <para>
+        /// 现场 PDF 的文件名常写成「<b>図番 + 标题</b>」
+        /// （<c>H453U10002要領図.pdf</c>、<c>H467U10006_V引戸 枠 …要領図（Ａ､Ｍ部）.PDF</c>、<c>H310U10034_枠 ロット№ラベル…PDF</c>），
+        /// 所以按下面的顺序找（同一档有多个时取文件名最短的 = 最贴近部品図番本身的那个）：
+        /// ① 文件名（去扩展名）<b>完全一致</b>（不分大小写）→ ② 文件名<b>以部品図番开头</b>
+        /// （后面不能紧跟数字，免得 <c>H467U1001</c> 误命中 <c>H467U10010</c>；接 <c>_</c> / 空白 / 标题文字都算）
+        /// → ③ 归一化后（NFKC 全角半角统一 ＋ 去掉空白和 <c>-</c> <c>_</c> <c>・</c> 等分隔符）再按 ① ② 比一遍
+        /// （库里写 <c>HJ-1234</c>、文件是 <c>HJ1234.pdf</c> 也能对上）。
+        /// </para>
+        /// </summary>
+        /// <param name="partDrawingNo">单元格里的部品図番（空 / 非法时返回 <c>null</c>）。</param>
+        /// <returns>对应的 PDF 完整路径；找不到或文件夹不存在时返回 <c>null</c>。</returns>
+        private string ResolvePartDrawingPdfPath(string partDrawingNo)
+        {
+            string name = NormalizePartDrawingQuery(partDrawingNo);
+
+            if (name.Length == 0)
+            {
+                return null;
+            }
+
+            return ResolvePartDrawingPdfPathInFolder(ResolvePdfSearchFolder(), name);
+        }
+
+        /// <summary>
+        /// 「参照元」对应的 PDF 完整路径。参照元 = 该行「図番」的前 10 位（例 <c>H467U10006</c>），
+        /// 按下面的顺序找：
+        /// ① 当前 PDF 所在的文件夹（本图番 / 同文件夹里的其它図番，和部品図番一样的匹配规则）；
+        /// ② 找不到时，到<b>同级的前缀文件夹</b>里找：当前文件夹的上一级下、名字 = 参照元前 4 位 的子文件夹
+        ///    （例：当前 <c>…\アセンブリ図\H467</c>，参照元 <c>F962U10001</c> → 找 <c>…\アセンブリ図\F962</c>）。
+        /// </summary>
+        /// <param name="sourceTag">单元格里的参照元（空 / 非法时返回 <c>null</c>）。</param>
+        /// <returns>对应的 PDF 完整路径；找不到时返回 <c>null</c>。</returns>
+        private string ResolveSourceTagPdfPath(string sourceTag)
+        {
+            string name = NormalizePartDrawingQuery(sourceTag);
+
+            if (name.Length == 0)
+            {
+                return null;
+            }
+
+            // ① 当前 PDF 所在的文件夹（参照元 = 本图番 时直接命中本图番的 PDF）
+            string direct = ResolvePartDrawingPdfPathInFolder(ResolvePdfSearchFolder(), name);
+
+            if (direct != null)
+            {
+                return direct;
+            }
+
+            // ② 同级的前缀文件夹（…\アセンブリ図\H467 这种按図番前 4 位建的文件夹）
+            string normalized = NormalizePartDrawingFileName(name);
+
+            if (normalized.Length < 4)
+            {
+                return null;
+            }
+
+            string folder = ResolvePdfSearchFolder();
+
+            if (folder.Length == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                string parent = Path.GetDirectoryName(folder);
+
+                if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
+                {
+                    return null;
+                }
+
+                string prefix = normalized.Substring(0, 4);
+
+                foreach (string subFolder in Directory.GetDirectories(parent))
+                {
+                    if (!string.Equals(Path.GetFileName(subFolder), prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string match = ResolvePartDrawingPdfPathInFolder(subFolder, name);
+
+                    if (match != null)
+                    {
+                        return match;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 上一级文件夹读不到 / 没权限 → 当作找不到（调用方会弹出提示）
+                return null;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// 单元格里的 部品図番 / 参照元 去掉首尾空白和扩展名（<c>.pdf</c>）→ 比较用的名字。
+        /// </summary>
+        private static string NormalizePartDrawingQuery(string value)
+        {
+            string name = value == null ? string.Empty : value.Trim();
+
+            // 单元格里偶尔会带扩展名（HJ-1234.pdf）→ 比较前先去掉
+            if (name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                name = name.Substring(0, name.Length - 4).Trim();
+            }
+
+            return name;
+        }
+
+        /// <summary>
+        /// 在指定文件夹（只看这一层）里找名字对应的 PDF：名字要先经 <see cref="NormalizePartDrawingQuery"/> 去掉空白 / 扩展名。
+        /// 匹配顺序见 <see cref="ResolvePartDrawingPdfPath"/>（完全一致 → 以名字开头 → 归一化后再比一遍）。
+        /// </summary>
+        /// <param name="folder">要搜索的文件夹（空 / 不存在时返回 <c>null</c>）。</param>
+        /// <param name="name">要比较的名字（部品図番 / 参照元，已去掉扩展名）。</param>
+        /// <returns>对应的 PDF 完整路径；找不到或文件夹读不到时返回 <c>null</c>。</returns>
+        private static string ResolvePartDrawingPdfPathInFolder(string folder, string name)
+        {
+            if (string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(name) || !Directory.Exists(folder))
+            {
+                return null;
+            }
+
+            try
+            {
+                string normalizedName = NormalizePartDrawingFileName(name);
+                string prefixMatch = null;
+                string normalizedMatch = null;
+                int prefixMatchLength = int.MaxValue;
+                int normalizedMatchLength = int.MaxValue;
+
+                foreach (string file in Directory.GetFiles(folder, "*.pdf", SearchOption.TopDirectoryOnly))
+                {
+                    string fileName = Path.GetFileNameWithoutExtension(file);
+
+                    if (string.Equals(fileName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // ① 文件名完全一致：最优先
+                        return file;
+                    }
+
+                    if (IsPartDrawingFileNamePrefix(fileName, name) && fileName.Length < prefixMatchLength)
+                    {
+                        // ② 文件名以部品図番开头（后面接 _ / 空白 / 标题文字）；多个候选取文件名最短的
+                        prefixMatch = file;
+                        prefixMatchLength = fileName.Length;
+                    }
+
+                    if (normalizedName.Length > 0)
+                    {
+                        string normalizedFileName = NormalizePartDrawingFileName(fileName);
+
+                        if (IsPartDrawingFileNamePrefix(normalizedFileName, normalizedName) &&
+                            normalizedFileName.Length < normalizedMatchLength)
+                        {
+                            // ③ 归一化后 ① ② 再比一遍（全角半角 / 分隔符差异）
+                            normalizedMatch = file;
+                            normalizedMatchLength = normalizedFileName.Length;
+                        }
+                    }
+                }
+
+                return prefixMatch ?? normalizedMatch;
+            }
+            catch (Exception)
+            {
+                // 文件夹没权限 / 被删掉 / 路径非法 → 当作找不到（调用方会弹出提示）
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 文件名（去扩展名）是不是「部品図番 本身或 部品図番 + 标题」：
+        /// 完全一致，或以 <paramref name="partDrawingNo"/> 开头且后面<b>不是数字</b>
+        /// （免得短一位的部品図番把 <c>H467U10010</c> 误当成 <c>H467U1001</c>）。
+        /// </summary>
+        /// <param name="fileName">PDF 文件名（去扩展名；归一化比较时传归一化后的名字）。</param>
+        /// <param name="partDrawingNo">部品図番（归一化比较时传归一化后的部品図番）。</param>
+        private static bool IsPartDrawingFileNamePrefix(string fileName, string partDrawingNo)
+        {
+            if (string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(partDrawingNo) ||
+                !fileName.StartsWith(partDrawingNo, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (fileName.Length == partDrawingNo.Length)
+            {
+                return true;
+            }
+
+            return !char.IsDigit(fileName[partDrawingNo.Length]);
+        }
+
+        /// <summary>找部品図番的 PDF 时搜索的文件夹 = 当前「図番」PDF 所在的文件夹（未指定时为 <c>string.Empty</c>）。</summary>
+        private string ResolvePdfSearchFolder()
+        {
+            if (_pdfPath.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                string folder = Path.GetDirectoryName(_pdfPath);
+
+                return folder == null ? string.Empty : folder;
+            }
+            catch (Exception)
+            {
+                return string.Empty;
+            }
+        }
+
+        /// <summary>
+        /// 部品図番 / PDF 文件名比较用的归一化：NFKC（全角英数 → 半角等）
+        /// ＋ 去掉空白和 <c>-</c> <c>_</c> <c>・</c> 等分隔符（只用于「找不到完全一致时的兜底匹配」）。
+        /// </summary>
+        private static string NormalizePartDrawingFileName(string value)
+        {
+            string normalized = JapaneseTextConverter.NormalizeWidth(value);
+
+            if (string.IsNullOrEmpty(normalized))
+            {
+                return string.Empty;
+            }
+
+            StringBuilder builder = new StringBuilder(normalized.Length);
+
+            for (int index = 0; index < normalized.Length; index++)
+            {
+                char character = normalized[index];
+
+                if (char.IsWhiteSpace(character) ||
+                    character == '-' || character == '_' || character == '.' ||
+                    character == '・' || character == '･' || character == '/' || character == '\\')
+                {
+                    continue;
+                }
+
+                builder.Append(character);
+            }
+
+            return builder.ToString();
         }
 
         /// <summary>这一列是不是「行号」（<see cref="RowNumberColumnName"/>：显示在最左侧的只读行号列）。</summary>
@@ -3012,6 +3743,12 @@ namespace MSIFAITOOLS
             return column != null && string.Equals(column.Name, MemberNameColumnName, StringComparison.Ordinal);
         }
 
+        /// <summary>这一列是不是「部品コード」（<see cref="PartCodeColumnName"/>）。</summary>
+        private static bool IsPartCodeColumn(DataGridViewColumn column)
+        {
+            return column != null && string.Equals(column.Name, PartCodeColumnName, StringComparison.Ordinal);
+        }
+
         /// <summary>
         /// 点「部材名」单元格时打开「选择部材名」窗口（<see cref="MemberNamePickerForm"/>）。
         /// 窗口是<b>非模态</b>的：开着的时候本画面照常操作（换行 / 看图纸都不受影响）；
@@ -3027,6 +3764,9 @@ namespace MSIFAITOOLS
             {
                 return;
             }
+
+            // 两个选择面板不同时开：点「部材名」时把「选择部品コード」收起
+            HidePartCodePicker();
 
             _memberNamePickerCell = cell;
 
@@ -3084,6 +3824,32 @@ namespace MSIFAITOOLS
         /// <param name="picker">「选择部材名」窗口（<c>null</c> / 已释放时什么都不做）。</param>
         /// <param name="cell">目标单元格（「部材名」列）。</param>
         private void PlaceMemberNamePicker(MemberNamePickerForm picker, DataGridViewCell cell)
+        {
+            PlacePickerNextToCell(picker, cell);
+        }
+
+        /// <summary>
+        /// 把「选择部品コード」窗口摆到目标单元格的右下方（规则与「选择部材名」相同，
+        /// 见 <see cref="PlacePickerNextToCell"/>）。
+        /// </summary>
+        /// <param name="picker">「选择部品コード」窗口（<c>null</c> / 已释放时什么都不做）。</param>
+        /// <param name="cell">目标单元格（「部品コード」列）。</param>
+        private void PlacePartCodePicker(PartCodePickerForm picker, DataGridViewCell cell)
+        {
+            PlacePickerNextToCell(picker, cell);
+        }
+
+        /// <summary>
+        /// 把浮动面板（「选择部材名」/「选择部品コード」）摆到目标单元格的右下方：
+        /// 左边 = 这一格左边再往右半个格宽（至少 32px），上边 = 这一格下边再往下 24px，
+        /// 不遮挡选中的这一行；下方放不下改放到上面（见 <see cref="WindowLayoutHelper.PlacePopupNextToCell"/>）。
+        /// <para>
+        /// 这一格现在不在画面上（被滚出去 / 表格还没布局）时退回「相对本画面居中」。
+        /// </para>
+        /// </summary>
+        /// <param name="picker">浮动面板（<c>null</c> / 已释放时什么都不做）。</param>
+        /// <param name="cell">目标单元格。</param>
+        private void PlacePickerNextToCell(Form picker, DataGridViewCell cell)
         {
             if (picker == null || picker.IsDisposed || cell == null || cell.OwningRow == null ||
                 !IsHandleCreated || !dgvParts.IsHandleCreated)
@@ -3308,6 +4074,248 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
+        /// 点「部品コード」单元格时打开「选择部品コード」窗口（<see cref="PartCodePickerForm"/>）。
+        /// 窗口是<b>非模态</b>的：开着的时候本画面照常操作（换行 / 看图纸都不受影响）；
+        /// 当前格换成「部品コード」以外的单元格时立即隐藏（<see cref="DgvParts_CurrentCellChanged"/>）。
+        /// 单击窗口里的一项，就立刻把这一项写进这一格（见 <see cref="PartCodePicker_PartCodePicked"/>）。
+        /// 窗口已经开着时只把「写入目标」换成这一次点的格子。
+        /// </summary>
+        /// <param name="cell">点到的「部品コード」单元格。</param>
+        private void ShowPartCodePicker(DataGridViewCell cell)
+        {
+            if (cell == null)
+            {
+                return;
+            }
+
+            // 两个选择面板不同时开：点「部品コード」时把「选择部材名」收起（反之亦然）
+            HideMemberNamePicker();
+
+            _partCodePickerCell = cell;
+
+            string currentValue = GetCellText(cell.OwningRow, PartCodeColumnName);
+
+            // 同一行的「部品名」= 部材 mapping 的 BuhinName / 部品マスタ 的部品名：
+            // 窗口用它在内存里查出对应的部品CD，排在候选最前（按数字键就能直接写入）
+            string partName = GetCellText(cell.OwningRow, PartNameColumnName);
+
+            if (_partCodePicker == null || _partCodePicker.IsDisposed)
+            {
+                PartCodePickerForm picker =
+                    new PartCodePickerForm(GetPartMasterIndex(), currentValue, partName);
+
+                picker.PartCodePicked += PartCodePicker_PartCodePicked;
+                picker.FormClosed += PartCodePicker_FormClosed;
+                _partCodePicker = picker;
+
+                // 先摆好位置再显示（StartPosition = Manual）
+                PlacePartCodePicker(picker, cell);
+
+                // 非模态（Show 而不是 ShowDialog）：开着窗口也能操作本画面
+                picker.Show(this);
+                return;
+            }
+
+            // 已经开着：切换写入目标（列表里选中这一格现在的值 + 推荐项换成这一行的部品名 对应的）
+            _partCodePicker.SetTarget(currentValue, partName);
+
+            if (!_partCodePicker.Visible)
+            {
+                _partCodePicker.Show(this);
+            }
+
+            // 换了一行 / 表格滚动过 → 重新贴到这一格下面那一行
+            PlacePartCodePicker(_partCodePicker, cell);
+
+            _partCodePicker.Activate();
+        }
+
+        /// <summary>
+        /// 「选择部品コード」窗口单击了某一项 / 按了编号键：立刻把部品コード 写进目标单元格
+        /// （值没变时不产生「有未保存的修改」；空串 = 清空这一格）。
+        /// <para>
+        /// 写完（值没变也一样）把表格的选择移到<b>下一行的「部品コード」</b>，
+        /// 窗口的写入目标跟着换过去（见 <see cref="MoveToNextRowPartCodeCell"/>）——
+        /// 这样按 <c>1</c> / 点候选项就能一行一行往下填。
+        /// </para>
+        /// </summary>
+        /// <param name="partCode">选中的部品コード（或手工输入的内容）。</param>
+        private void PartCodePicker_PartCodePicked(string partCode)
+        {
+            DataGridViewCell cell = _partCodePickerCell;
+
+            if (cell == null || cell.OwningRow == null ||
+                !ReferenceEquals(cell.OwningRow.DataGridView, dgvParts))
+            {
+                // 目标行已经被删掉 / 换了図番（窗口还开着）：不写，免得写到别的行
+                return;
+            }
+
+            string selectedValue = partCode == null ? string.Empty : partCode.Trim();
+            string currentValue = GetCellText(cell.OwningRow, cell.OwningColumn.Name);
+
+            if (!string.Equals(selectedValue, currentValue, StringComparison.Ordinal))
+            {
+                if (dgvParts.IsCurrentCellInEditMode)
+                {
+                    if (ReferenceEquals(dgvParts.CurrentCell, cell))
+                    {
+                        // 正在编辑的就是这一格：先退出编辑，免得编辑框把旧值写回去
+                        dgvParts.CancelEdit();
+                    }
+                    else
+                    {
+                        // 正在编辑别的格子（窗口开着也能改表格）：先把那一格提交，别丢掉用户打的字
+                        try
+                        {
+                            dgvParts.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                        }
+                        catch (Exception)
+                        {
+                            // 提交失败（没有默认处理）时保持原样，继续写「部品コード」
+                        }
+                    }
+                }
+
+                cell.Value = selectedValue;
+            }
+
+            MoveToNextRowPartCodeCell(cell);
+        }
+
+        /// <summary>
+        /// 把表格的选择移到<b>下一行</b>的「部品コード」单元格，并把「选择部品コード」窗口的写入目标
+        /// 换成这一格（列表里预先选中的值 / 推荐项 = 这一行的部品名 对应的部品コード）。
+        /// <para>
+        /// 已经到最后一行（下方没有可见行）时停在原地，不循环、也不自动追加行。
+        /// </para>
+        /// </summary>
+        /// <param name="cell">刚写完的「部品コード」单元格。</param>
+        private void MoveToNextRowPartCodeCell(DataGridViewCell cell)
+        {
+            DataGridViewRow row = cell == null ? null : cell.OwningRow;
+
+            if (row == null || !ReferenceEquals(row.DataGridView, dgvParts))
+            {
+                return;
+            }
+
+            // 往下找第一个「看得见」的行（隐藏的行不能当选中目标）
+            DataGridViewRow nextRow = null;
+
+            for (int index = row.Index + 1; index < dgvParts.Rows.Count; index++)
+            {
+                DataGridViewRow candidate = dgvParts.Rows[index];
+
+                if (candidate != null && candidate.Visible)
+                {
+                    nextRow = candidate;
+                    break;
+                }
+            }
+
+            if (nextRow == null)
+            {
+                return;
+            }
+
+            DataGridViewCell nextCell = nextRow.Cells[PartCodeColumnName];
+
+            if (nextCell == null || nextCell.ReadOnly)
+            {
+                return;
+            }
+
+            SetPartCodePickerTarget(nextCell, nextRow);
+
+            try
+            {
+                dgvParts.CurrentCell = nextCell;
+            }
+            catch (Exception)
+            {
+                // 该格暂时不能成为当前单元格 → 保持原选择，不报错
+            }
+
+            // 写完自动跳到下一行：面板跟着贴到新的这一格下面那一行
+            PlacePartCodePicker(_partCodePicker, nextCell);
+        }
+
+        /// <summary>
+        /// 换「选择部品コード」窗口的写入目标：单元格引用记到 <see cref="_partCodePickerCell"/>，
+        /// 窗口开着时把这一格现在的值、同一行的部品名 一起交给它。
+        /// </summary>
+        /// <param name="cell">新的目标单元格（「部品コード」列）。</param>
+        /// <param name="row">该单元格所在行（<c>null</c> 时从单元格取）。</param>
+        private void SetPartCodePickerTarget(DataGridViewCell cell, DataGridViewRow row)
+        {
+            if (cell == null)
+            {
+                return;
+            }
+
+            _partCodePickerCell = cell;
+
+            if (_partCodePicker == null || _partCodePicker.IsDisposed)
+            {
+                return;
+            }
+
+            DataGridViewRow targetRow = row ?? cell.OwningRow;
+            string currentValue = targetRow == null ? string.Empty : GetCellText(targetRow, cell.OwningColumn.Name);
+            string partName = targetRow == null ? string.Empty : GetCellText(targetRow, PartNameColumnName);
+
+            _partCodePicker.SetTarget(currentValue, partName);
+        }
+
+        /// <summary>「选择部品コード」窗口关闭后清掉引用（下次点「部品コード」会重新创建）。</summary>
+        private void PartCodePicker_FormClosed(object sender, FormClosedEventArgs e)
+        {
+            PartCodePickerForm picker = sender as PartCodePickerForm;
+
+            if (picker != null)
+            {
+                picker.PartCodePicked -= PartCodePicker_PartCodePicked;
+                picker.FormClosed -= PartCodePicker_FormClosed;
+            }
+
+            _partCodePicker = null;
+            _partCodePickerCell = null;
+        }
+
+        /// <summary>
+        /// 收起「选择部品コード」窗口（<b>不关闭</b>）：当前格换成「部品コード」以外 / 这一格进入内嵌编辑时用
+        /// （见 <see cref="DgvParts_CurrentCellChanged"/> / <see cref="DgvParts_CellBeginEdit"/>）。
+        /// 再点「部品コード」单元格会重新显示（<see cref="ShowPartCodePicker"/> 里 <c>!Visible</c> 就 <c>Show(this)</c>）。
+        /// </summary>
+        private void HidePartCodePicker()
+        {
+            PartCodePickerForm picker = _partCodePicker;
+
+            if (picker != null && !picker.IsDisposed && picker.Visible)
+            {
+                picker.Hide();
+            }
+        }
+
+        /// <summary>
+        /// 关掉「选择部品コード」窗口（换図番 / 关闭本画面时用）：
+        /// 已经写进单元格的值不受影响，只是这次的选择目标作废。
+        /// </summary>
+        private void ClosePartCodePicker()
+        {
+            PartCodePickerForm picker = _partCodePicker;
+
+            _partCodePicker = null;
+            _partCodePickerCell = null;
+
+            if (picker != null && !picker.IsDisposed)
+            {
+                picker.Close();
+            }
+        }
+
+        /// <summary>
         /// 部材部品マスタ 的索引（部材名 一览 + 每个部材名 下的部品名）：给「部材名」辅助窗口当候选列表用。
         /// 画面打开时（<see cref="OnLoad"/>）读一次（数据库优先，其次 <c>部材部品\部材部品.csv</c>），
         /// 之后整画面复用 —— 打开「选择部材名」窗口时不再读盘。
@@ -3384,6 +4392,12 @@ namespace MSIFAITOOLS
             else if (columnName == "colPartCode")
             {
                 ApplyPartCodeGuess(row, false);
+            }
+
+            // 「部品図番」/「参照元」改了 → 有值 = 链接样式（蓝色 + 下划线），空值 = 普通文字
+            if (columnName == PartDrawingNoColumnName || columnName == SourceTagColumnName)
+            {
+                ApplyLinkColumnStyle(row, columnName);
             }
 
             if (columnName != RowNumberColumnName)
@@ -3510,6 +4524,10 @@ namespace MSIFAITOOLS
 
             // 部材部品マスタ：读不到时 GetMemberNameCatalog 返回 null（窗口里只是候补为空，可以手工输入）
             GetMemberNameCatalog();
+
+            // 「选择部品コード」窗口要用的部品マスタ（部品名 → 部品コード）：画面打开时先读一次，
+            // 第一次点「部品コード」不用再等读 CSV（读不到只是候选里没有部品マスタ 来源，不弹提示）
+            GetPartMasterIndex();
         }
 
         /// <summary>
@@ -3554,8 +4572,9 @@ namespace MSIFAITOOLS
             PdfPreviewForm preview = _previewForm;
             _previewForm = null;
 
-            // 「选择部材名」窗口是 Owned 窗口（正常情况下会随本画面一起关闭），这里再显式收一次尾
+            // 「选择部材名」「选择部品コード」窗口是 Owned 窗口（正常情况下会随本画面一起关闭），这里再显式收一次尾
             CloseMemberNamePicker();
+            ClosePartCodePicker();
 
             // 「部品名」候选窗口同理（Owned 窗口，隐藏后复用，这里释放掉）
             ClosePartNameCandidatePopup();
@@ -3576,6 +4595,33 @@ namespace MSIFAITOOLS
 
                 _relatedYoryoBoldFont.Dispose();
                 _relatedYoryoBoldFont = null;
+            }
+
+            // 链接列（「部品図番」/「参照元」）的下划线字体同理：先把链接列格子上的引用清掉再释放
+            if (_linkColumnFont != null)
+            {
+                foreach (DataGridViewRow row in dgvParts.Rows)
+                {
+                    foreach (string columnName in new[] { PartDrawingNoColumnName, SourceTagColumnName })
+                    {
+                        DataGridViewColumn column = dgvParts.Columns[columnName];
+
+                        if (column == null)
+                        {
+                            continue;
+                        }
+
+                        DataGridViewCell linkCell = row.Cells[column.Index];
+
+                        if (linkCell != null && ReferenceEquals(linkCell.Style.Font, _linkColumnFont))
+                        {
+                            linkCell.Style.Font = null;
+                        }
+                    }
+                }
+
+                _linkColumnFont.Dispose();
+                _linkColumnFont = null;
             }
 
             // Close() 会触发 FormClosed，所以先把引用取到局部变量再关闭

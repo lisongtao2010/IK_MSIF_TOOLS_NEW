@@ -19,10 +19,46 @@ namespace MSIFAITOOLS.Services
     }
 
     /// <summary>
-    /// AI 调用客户端：按 <see cref="AiApiOptions.Provider"/> 分派到两种后端之一。
+    /// 多轮对话中的一条消息（<see cref="Role"/> = <c>system</c> / <c>user</c> / <c>assistant</c>）。
+    /// 供 <see cref="ChatCompletionClient"/> 的「多轮对话」重载传递历史记录。
+    /// </summary>
+    internal sealed class ChatCompletionMessage
+    {
+        public ChatCompletionMessage(string role, string content)
+        {
+            Role = string.IsNullOrEmpty(role) ? "user" : role;
+            Content = content ?? string.Empty;
+        }
+
+        /// <summary>角色：<c>system</c> / <c>user</c> / <c>assistant</c>。</summary>
+        public string Role { get; private set; }
+
+        /// <summary>消息正文。</summary>
+        public string Content { get; private set; }
+
+        public static ChatCompletionMessage User(string content)
+        {
+            return new ChatCompletionMessage("user", content);
+        }
+
+        public static ChatCompletionMessage Assistant(string content)
+        {
+            return new ChatCompletionMessage("assistant", content);
+        }
+    }
+
+    /// <summary>
+    /// AI 调用客户端：按 <see cref="AiApiOptions.Provider"/> 分派到三种后端之一。
     /// <list type="bullet">
     ///   <item><b>云端接口</b>（默认）：OpenAI 兼容的 <c>/chat/completions</c>，只依赖 .NET Framework 自带的
     ///         HttpClient；请求体手工拼装、响应体用 JavaScriptSerializer 解析，避免额外 NuGet 依赖。</item>
+    ///   <item><b>Cloudflare AI Gateway</b>：端点按令牌类型自动选（见 <see cref="AiApiOptions"/> 构造函数）：
+    ///         <c>cfut_…</c> 网关令牌 → 网关统一入口 <c>https://gateway.ai.cloudflare.com/v1/{账号}/{网关}</c> +
+    ///         <c>cf-aig-authorization</c>，请求体是「步骤数组」（<c>provider: compat</c> +
+    ///         <c>endpoint: chat/completions</c>，与 ai-gateway-provider 的写法一致）；
+    ///         普通 API 令牌 → <c>https://api.cloudflare.com/client/v4/accounts/{账号}/ai/v1/chat/completions</c> +
+    ///         <c>Authorization</c> + <c>cf-aig-gateway-id</c>；两种方式的响应都是 OpenAI 格式（顺带兼容 Workers AI 原生
+    ///         <c>/ai/run</c> 的 <c>{"result":{"response":"…"}}</c> 写法）。</item>
     ///   <item><b>本机 Claude Code CLI</b>：把同样的系统 / 用户提示词交给本机的 <c>claude -p</c>
     ///         （见 <see cref="ClaudeCodeCliClient"/>），不需要 API Key，适合本机已登录 Claude Code
     ///         （含 Google Cloud 等第三方认证）的现场。</item>
@@ -74,8 +110,8 @@ namespace MSIFAITOOLS.Services
             {
                 throw new InvalidOperationException(
                     "未配置 AI 接口密钥：请在程序内【AI 设置】中填写 API Key" +
-                    "（也可使用 App.config 的 AiApiKey 或环境变量 MSIF_AI_API_KEY；" +
-                    "或把调用方式切换为「本地 Claude Code CLI」）。");
+                    "（Cloudflare 时填 cfut_ 开头的令牌；也可使用 App.config 的 AiApiKey 或环境变量" +
+                    " MSIF_AI_API_KEY；或把调用方式切换为「本地 Claude Code CLI」）。");
             }
         }
 
@@ -87,20 +123,43 @@ namespace MSIFAITOOLS.Services
         /// <param name="userPrompt">用户提示词。</param>
         public string Complete(string systemPrompt, string userPrompt)
         {
+            List<ChatCompletionMessage> messages = new List<ChatCompletionMessage>();
+            messages.Add(ChatCompletionMessage.User(userPrompt));
+
+            return Complete(systemPrompt, messages);
+        }
+
+        /// <summary>
+        /// 发送多轮对话（system + user / assistant 消息序列），返回助手回复的正文。
+        /// 超时 / 429 / 5xx 会自动重试，其余错误直接抛出。
+        /// <para>
+        /// 本机 Claude Code CLI 只接受「系统提示词 + 单个用户提示词」，这里把之前的对话记录
+        /// 按「用户：… / 助手：…」摊平到用户提示词里（见 <see cref="FlattenMessagesForCli"/>）。
+        /// </para>
+        /// </summary>
+        /// <param name="systemPrompt">系统提示词。</param>
+        /// <param name="messages">按时间顺序排列的对话消息（最后一条应为用户消息）。</param>
+        public string Complete(string systemPrompt, IList<ChatCompletionMessage> messages)
+        {
+            if (messages == null || messages.Count == 0)
+            {
+                throw new ArgumentException("对话消息不能为空。", nameof(messages));
+            }
+
             if (_options.IsClaudeCodeCli)
             {
                 // 本机 Claude Code CLI：一次性把提示词交给 claude -p（详见 ClaudeCodeCliClient）
                 AiTokenUsage cliUsage;
                 string cliReply = ClaudeCodeCliClient.Complete(_options.ClaudeCliPath, _options.ClaudeModel,
-                    _options.ClaudeCliEnvironment, systemPrompt, userPrompt, _options.TimeoutSeconds,
-                    out cliUsage);
+                    _options.ClaudeCliEnvironment, systemPrompt, FlattenMessagesForCli(messages),
+                    _options.TimeoutSeconds, out cliUsage);
 
                 ReportUsage(cliUsage);
 
                 return cliReply;
             }
 
-            string requestBody = BuildRequestBody(systemPrompt, userPrompt);
+            string requestBody = BuildRequestBody(systemPrompt, messages);
             Exception lastError = null;
 
             for (int attempt = 1; attempt <= MaxAttemptCount; attempt++)
@@ -130,6 +189,51 @@ namespace MSIFAITOOLS.Services
                 "AI 接口调用失败：" + (lastError == null ? "未知原因" : lastError.Message), lastError);
         }
 
+        /// <summary>
+        /// 把多轮对话摊平成一段用户提示词（供只支持「系统提示词 + 用户提示词」的本机 Claude Code CLI 使用）。
+        /// 只有一条用户消息时原样返回。
+        /// </summary>
+        private static string FlattenMessagesForCli(IList<ChatCompletionMessage> messages)
+        {
+            if (messages.Count == 1 &&
+                string.Equals(messages[0].Role, "user", StringComparison.OrdinalIgnoreCase))
+            {
+                return messages[0].Content;
+            }
+
+            StringBuilder builder = new StringBuilder();
+            builder.AppendLine("这是多轮对话的上下文。请接着阅读对话记录，回答最后一条用户消息。");
+            builder.AppendLine();
+
+            foreach (ChatCompletionMessage message in messages)
+            {
+                if (message == null)
+                {
+                    continue;
+                }
+
+                string label;
+
+                if (string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
+                {
+                    label = "用户";
+                }
+                else if (string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
+                {
+                    label = "助手";
+                }
+                else
+                {
+                    label = message.Role;
+                }
+
+                builder.Append(label).Append("：").AppendLine(message.Content);
+                builder.AppendLine();
+            }
+
+            return builder.ToString().TrimEnd();
+        }
+
         /// <summary>真正发起 HTTP 请求并解析回复（同时取出 token 用量）。</summary>
         private string SendOnce(string requestBody, out AiTokenUsage usage)
         {
@@ -141,10 +245,37 @@ namespace MSIFAITOOLS.Services
             using (CancellationTokenSource timeoutSource =
                 new CancellationTokenSource(TimeSpan.FromSeconds(_options.TimeoutSeconds)))
             {
-                request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + _options.ApiKey);
+                // Cloudflare 的网关域名（gateway.ai.cloudflare.com/v1/{账号}/{网关}）认证头是 cf-aig-authorization；
+                // 账号级 REST 端点（…/ai/v1）用标准的 Authorization。两者不能混用：
+                // cfut_ 开头的网关令牌只有 AI Gateway 权限，打账号级 REST 会返回 401 / 10000
+                // （所以 AiApiOptions 已经按令牌类型自动选好端点，这里只需按域名配头）。
+                bool viaCloudflareGatewayHost = AiApiOptions.IsCloudflareGatewayHost(_options.Endpoint);
+
+                if (viaCloudflareGatewayHost)
+                {
+                    request.Headers.TryAddWithoutValidation("cf-aig-authorization", "Bearer " + _options.ApiKey);
+                }
+                else
+                {
+                    request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + _options.ApiKey);
+
+                    // 账号级 REST（api.cloudflare.com/…/ai/v1）：网关 ID 走 cf-aig-gateway-id
+                    // （统一计费 / 缓存 / 日志都在那个网关上）；为空时不加 → 走账号的 default 网关。
+                    // 网关域名是 …/v1/{账号}/{网关}，网关已经在路径里了，不需要这个头。
+                    if (_options.IsCloudflare && _options.GatewayId.Length > 0)
+                    {
+                        request.Headers.TryAddWithoutValidation("cf-aig-gateway-id", _options.GatewayId);
+                    }
+                }
+
                 request.Content = new ByteArrayContent(payload);
-                request.Content.Headers.ContentType =
-                    new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+
+                // 注意：Content-Type 只写 application/json，**不能带 charset** ——
+                // Cloudflare AI Gateway 会连外层 Content-Type 一起看，写成
+                // “application/json; charset=utf-8” 会被判成不合法请求（网关返回 502 / 2006
+                // “The provider did not return a valid response”，实测 curl 复现）。
+                // 正文本身已经是 UTF-8 字节（Encoding.UTF8.GetBytes），不需要声明 charset。
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
                 HttpResponseMessage response = null;
                 string responseText;
@@ -174,7 +305,14 @@ namespace MSIFAITOOLS.Services
 
                     if (!response.IsSuccessStatusCode)
                     {
-                        throw new InvalidOperationException("接口返回 " + statusCode + "：" + Shorten(responseText));
+                        string failure = "接口返回 " + statusCode + "：" + Shorten(responseText);
+
+                        if (_options.IsCloudflare && statusCode == 401)
+                        {
+                            failure += BuildCloudflareAuthHint(viaCloudflareGatewayHost);
+                        }
+
+                        throw new InvalidOperationException(failure);
                     }
                 }
 
@@ -187,20 +325,111 @@ namespace MSIFAITOOLS.Services
             }
         }
 
-        /// <summary>拼装 OpenAI 兼容的请求体。</summary>
-        private string BuildRequestBody(string systemPrompt, string userPrompt)
+        /// <summary>
+        /// 拼装请求体：普通接口是 OpenAI 兼容的聊天请求体；Cloudflare AI Gateway 的统一入口
+        /// （<see cref="AiApiOptions.IsCloudflareGatewayUniversal"/>）则包一层「步骤数组」——
+        /// 与 ai-gateway-provider 的 <c>createAiGateway(createUnified(...))</c> 发出的请求完全一致
+        /// （实测可用的写法）：
+        /// <code>
+        /// POST https://gateway.ai.cloudflare.com/v1/{账号}/{网关}
+        /// cf-aig-authorization: Bearer cfut_…
+        /// [{ "provider":"compat", "endpoint":"chat/completions",
+        ///    "headers": { "content-type":"application/json" }, "query": { …聊天请求体… } }]
+        /// </code>
+        /// </summary>
+        private string BuildRequestBody(string systemPrompt, IList<ChatCompletionMessage> messages)
+        {
+            string chatBody = BuildChatBody(systemPrompt, messages);
+
+            if (!_options.IsCloudflareGatewayUniversal)
+            {
+                return chatBody;
+            }
+
+            return "[{\"provider\":\"compat\",\"endpoint\":\"chat/completions\"," +
+                "\"headers\":{\"content-type\":\"application/json\"},\"query\":" + chatBody + "}]";
+        }
+
+        /// <summary>拼装 OpenAI 兼容的聊天请求体（model / temperature / stream / messages）。</summary>
+        private string BuildChatBody(string systemPrompt, IList<ChatCompletionMessage> messages)
         {
             StringBuilder builder = new StringBuilder();
 
-            builder.Append("{\"model\":\"").Append(EscapeJson(_options.Model)).Append("\",");
+            builder.Append("{\"model\":\"").Append(EscapeJson(NormalizeModelForEndpoint(_options.Model, _options.Endpoint))).Append("\",");
             builder.Append("\"temperature\":0,");
             builder.Append("\"stream\":false,");
             builder.Append("\"messages\":[");
-            builder.Append("{\"role\":\"system\",\"content\":\"").Append(EscapeJson(systemPrompt)).Append("\"},");
-            builder.Append("{\"role\":\"user\",\"content\":\"").Append(EscapeJson(userPrompt)).Append("\"}");
+            builder.Append("{\"role\":\"system\",\"content\":\"").Append(EscapeJson(systemPrompt ?? string.Empty)).Append("\"}");
+
+            foreach (ChatCompletionMessage message in messages)
+            {
+                if (message == null)
+                {
+                    continue;
+                }
+
+                builder.Append(",{\"role\":\"").Append(EscapeJson(message.Role)).Append("\",\"content\":\"")
+                    .Append(EscapeJson(message.Content)).Append("\"}");
+            }
+
             builder.Append("]}");
 
             return builder.ToString();
+        }
+
+        /// <summary>
+        /// Cloudflare 的模型写法按端点类型不同：
+        /// <list type="bullet">
+        ///   <item>账号级 REST（<c>api.cloudflare.com/…/ai/v1</c>）用 <c>@cf/deepseek-ai/…</c>；</item>
+        ///   <item>AI Gateway（<c>gateway.ai.cloudflare.com/v1/{账号}/{网关}</c>）用 <c>workers-ai/@cf/…</c>。</item>
+        /// </list>
+        /// 两种写法互相自动补齐 / 去掉前缀，用户从资料里抄哪一种都能直接用。
+        /// 非 Cloudflare 地址原样返回。
+        /// </summary>
+        private static string NormalizeModelForEndpoint(string model, string endpoint)
+        {
+            if (string.IsNullOrWhiteSpace(model) || string.IsNullOrEmpty(endpoint))
+            {
+                return model;
+            }
+
+            const string workersAiPrefix = "workers-ai/";
+
+            if (endpoint.IndexOf(AiApiOptions.CloudflareGatewayHost, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return model.StartsWith("@cf/", StringComparison.OrdinalIgnoreCase)
+                    ? workersAiPrefix + model
+                    : model;
+            }
+
+            if (endpoint.IndexOf(AiApiOptions.CloudflareApiHost, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                model.StartsWith(workersAiPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return model.Substring(workersAiPrefix.Length);
+            }
+
+            return model;
+        }
+
+        /// <summary>
+        /// Cloudflare 返回 401 时补一句排查提示：
+        /// 网关令牌（<c>cfut_</c>）只在网关域名 + <c>cf-aig-authorization</c> 下有效；
+        /// 账号级 REST（<c>…/ai/v1</c>）需要「Account › Workers AI › Read」权限的 Cloudflare API 令牌
+        /// （官方文档：只有 AI Gateway 权限的令牌会返回 401 / 10000）。
+        /// </summary>
+        private static string BuildCloudflareAuthHint(bool viaGatewayHost)
+        {
+            if (viaGatewayHost)
+            {
+                return "。排查：① 令牌要出自这个网关的 Settings → Create authentication token" +
+                    "（Authenticated Gateway 令牌，cfut_ 开头）；② 网关 ID 必须是令牌所属的那个网关" +
+                    "（【AI 设置】里的「网关 ID」）；③ 账号 ID 要和令牌属于同一个 Cloudflare 账号" +
+                    "（网关错误码 2009 = 网关开了认证但令牌无效；2001 = 网关不存在，账号 ID / 网关 ID 写错）。";
+            }
+
+            return "。排查：账号级 /ai/v1 端点需要「Account › Workers AI › Read」权限的 Cloudflare API 令牌" +
+                "（只有 AI Gateway 权限的令牌会返回 401 / 10000）；" +
+                "cfut_ 开头的网关令牌只在网关地址 https://gateway.ai.cloudflare.com/v1/<账号>/<网关> 有效。";
         }
 
         /// <summary>把响应文本解析成 JSON 对象（失败时抛出带截断原文的异常）。</summary>
@@ -227,45 +456,155 @@ namespace MSIFAITOOLS.Services
                 throw new InvalidOperationException("AI 接口返回格式异常：" + Shorten(responseText));
             }
 
+            ThrowIfFailed(root, responseText);
+
             return root;
         }
 
-        /// <summary>从响应 JSON 中取出 choices[0].message.content。</summary>
+        /// <summary>
+        /// Workers AI（Cloudflare）失败时会返回 <c>{"success":false,"errors":[{"code":…,"message":…}]}</c>，
+        /// 有时 HTTP 状态仍是 200；这里把这种「200 但业务失败」也当错误抛出，免得日志里只看到
+        /// 「没有 choices」这种看不出原因的信息。
+        /// </summary>
+        private static void ThrowIfFailed(Dictionary<string, object> root, string responseText)
+        {
+            object successValue;
+
+            if (!root.TryGetValue("success", out successValue) || successValue == null)
+            {
+                return;
+            }
+
+            bool success;
+
+            try
+            {
+                success = Convert.ToBoolean(successValue, CultureInfo.InvariantCulture);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            if (success)
+            {
+                return;
+            }
+
+            object errorsValue;
+            object[] errors = root.TryGetValue("errors", out errorsValue) ? errorsValue as object[] : null;
+
+            // AI Gateway 的错误体是 {"success":false,"error":[{"code":2009,"message":"…"}]}（单数 error）
+            if (errors == null && root.TryGetValue("error", out errorsValue))
+            {
+                errors = errorsValue as object[];
+            }
+
+            StringBuilder detail = new StringBuilder();
+
+            if (errors != null)
+            {
+                foreach (object item in errors)
+                {
+                    Dictionary<string, object> node = item as Dictionary<string, object>;
+
+                    if (node == null)
+                    {
+                        continue;
+                    }
+
+                    object messageValue;
+                    int code = ReadInt(node, "code");
+                    string messageText = node.TryGetValue("message", out messageValue) && messageValue != null
+                        ? Convert.ToString(messageValue, CultureInfo.InvariantCulture)
+                        : string.Empty;
+
+                    if (code == 0 && string.IsNullOrEmpty(messageText))
+                    {
+                        continue;
+                    }
+
+                    if (detail.Length > 0)
+                    {
+                        detail.Append("；");
+                    }
+
+                    if (code != 0)
+                    {
+                        detail.Append(code).Append(' ');
+                    }
+
+                    detail.Append(messageText);
+                }
+            }
+
+            throw new InvalidOperationException("AI 接口返回失败：" +
+                (detail.Length == 0 ? Shorten(responseText) : detail.ToString()));
+        }
+
+        /// <summary>
+        /// 从响应 JSON 中取出 <c>choices[0].message.content</c>；
+        /// 取不到时再试 Workers AI 原生 <c>/ai/run</c> 的 <c>result.response</c>（Cloudflare）。
+        /// </summary>
         private static string ExtractContent(Dictionary<string, object> root, string responseText)
         {
             object choicesValue;
 
-            if (!root.TryGetValue("choices", out choicesValue))
+            if (root.TryGetValue("choices", out choicesValue))
             {
-                throw new InvalidOperationException("AI 接口返回中没有 choices：" + Shorten(responseText));
+                object[] choices = choicesValue as object[];
+
+                if (choices != null && choices.Length > 0)
+                {
+                    Dictionary<string, object> firstChoice = choices[0] as Dictionary<string, object>;
+                    Dictionary<string, object> message = ReadDictionary(firstChoice, "message");
+
+                    if (message != null)
+                    {
+                        object contentValue;
+
+                        if (!message.TryGetValue("content", out contentValue) || contentValue == null)
+                        {
+                            return string.Empty;
+                        }
+
+                        return Convert.ToString(contentValue, CultureInfo.InvariantCulture);
+                    }
+                }
             }
 
-            object[] choices = choicesValue as object[];
+            string nativeResponse = ReadNativeResponse(root);
 
-            if (choices == null || choices.Length == 0)
+            if (nativeResponse != null)
             {
-                throw new InvalidOperationException("AI 接口返回的 choices 为空：" + Shorten(responseText));
+                return nativeResponse;
             }
 
-            Dictionary<string, object> firstChoice = choices[0] as Dictionary<string, object>;
-            object messageValue;
-            Dictionary<string, object> message;
+            throw new InvalidOperationException(
+                "AI 接口返回格式异常（没有 choices[0].message.content / result.response）：" +
+                Shorten(responseText));
+        }
 
-            if (firstChoice == null ||
-                !firstChoice.TryGetValue("message", out messageValue) ||
-                (message = messageValue as Dictionary<string, object>) == null)
+        /// <summary>
+        /// Workers AI 原生格式（<c>POST …/ai/run/&lt;模型&gt;</c>）的正文在 <c>result.response</c>；
+        /// 少数包装还会直接放在顶层 <c>response</c>。都没有时返回 null。
+        /// </summary>
+        private static string ReadNativeResponse(Dictionary<string, object> root)
+        {
+            object value;
+            Dictionary<string, object> result = ReadDictionary(root, "result");
+
+            if (result != null && result.TryGetValue("response", out value) && value != null)
             {
-                throw new InvalidOperationException("AI 接口返回中没有 message：" + Shorten(responseText));
+                return Convert.ToString(value, CultureInfo.InvariantCulture);
             }
 
-            object contentValue;
-
-            if (!message.TryGetValue("content", out contentValue) || contentValue == null)
+            if (root != null && root.TryGetValue("response", out value) && value != null)
             {
-                return string.Empty;
+                return Convert.ToString(value, CultureInfo.InvariantCulture);
             }
 
-            return Convert.ToString(contentValue, CultureInfo.InvariantCulture);
+            return null;
         }
 
         /// <summary>
@@ -279,6 +618,12 @@ namespace MSIFAITOOLS.Services
         private static AiTokenUsage ExtractUsage(Dictionary<string, object> root)
         {
             Dictionary<string, object> usageNode = ReadDictionary(root, "usage");
+
+            if (usageNode == null)
+            {
+                // Workers AI 原生格式把用量放在 result.usage 里
+                usageNode = ReadDictionary(ReadDictionary(root, "result"), "usage");
+            }
 
             if (usageNode == null)
             {

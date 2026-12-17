@@ -47,7 +47,7 @@ namespace MSIFAITOOLS
             this.lblTitle.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
             this.lblTitle.Location = new System.Drawing.Point(14, 12);
             this.lblTitle.Name = "lblTitle";
-            this.lblTitle.Size = new System.Drawing.Size(672, 50);
+            this.lblTitle.Size = new System.Drawing.Size(716, 50);
             this.lblTitle.TabIndex = 0;
             this.lblTitle.Text = "部材名面板：T_M_MergeName 的 MsifDevName（置换前）→ GenpinName（置换后）。\r\n" +
                 "只读画面（只显示 DeleteFlg = 0 的行）：改完请到维护方系统改，再点【重新载入】。";
@@ -72,7 +72,7 @@ namespace MSIFAITOOLS
             this.dgvMap.RowHeadersWidth = 46;
             this.dgvMap.RowTemplate.Height = 24;
             this.dgvMap.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.RowHeaderSelect;
-            this.dgvMap.Size = new System.Drawing.Size(672, 320);
+            this.dgvMap.Size = new System.Drawing.Size(716, 320);
             this.dgvMap.TabIndex = 1;
             this.dgvMap.ReadOnly = true;
             // 
@@ -109,7 +109,7 @@ namespace MSIFAITOOLS
             this.lblDatabase.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(108)))), ((int)(((byte)(117)))), ((int)(((byte)(125)))));
             this.lblDatabase.Location = new System.Drawing.Point(14, 392);
             this.lblDatabase.Name = "lblDatabase";
-            this.lblDatabase.Size = new System.Drawing.Size(672, 26);
+            this.lblDatabase.Size = new System.Drawing.Size(716, 26);
             this.lblDatabase.TabIndex = 2;
             this.lblDatabase.Text = "连接：";
             // 
@@ -159,7 +159,7 @@ namespace MSIFAITOOLS
             this.btnClose.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnClose.Font = new System.Drawing.Font("Microsoft YaHei", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
             this.btnClose.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
-            this.btnClose.Location = new System.Drawing.Point(566, 422);
+            this.btnClose.Location = new System.Drawing.Point(610, 422);
             this.btnClose.Name = "btnClose";
             this.btnClose.Size = new System.Drawing.Size(120, 32);
             this.btnClose.TabIndex = 7;
@@ -172,7 +172,7 @@ namespace MSIFAITOOLS
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 17F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(242)))), ((int)(((byte)(244)))), ((int)(((byte)(247)))));
-            this.ClientSize = new System.Drawing.Size(700, 468);
+            this.ClientSize = new System.Drawing.Size(744, 468);
             this.Controls.Add(this.btnClose);
             this.Controls.Add(this.btnConnection);
             this.Controls.Add(this.btnReload);

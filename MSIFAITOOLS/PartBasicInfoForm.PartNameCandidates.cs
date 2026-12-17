@@ -197,6 +197,13 @@ namespace MSIFAITOOLS
                 // 免得面板盖在编辑框上面、数字键 / 滑轮又把值写进这一格
                 HideMemberNamePicker();
             }
+
+            if (IsPartCodeColumn(dgvParts.Columns[e.ColumnIndex]))
+            {
+                // 点「部品コード」打开的选择面板（非模态）此刻可能还开着（F2 / 双击 / 直接打字
+                // 进入内嵌编辑）：同样先收起来，再点单元格会重新显示
+                HidePartCodePicker();
+            }
         }
 
         /// <summary>

@@ -69,6 +69,12 @@ namespace MSIFAITOOLS.Services
             new Dictionary<string, CmdPartMasterEntry>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// 按 CSV 出现顺序保存的全部明细（部品コード 唯一）。
+        /// 给「选择部品コード」窗口当可检索的部品一覧用（<see cref="Entries"/>）。
+        /// </summary>
+        private readonly List<CmdPartMasterEntry> _orderedEntries = new List<CmdPartMasterEntry>();
+
+        /// <summary>
         /// 部品名（归一化后）→ 该部品名 对应的全部明细（1:N）。
         /// 一个部品名 可能对应多个部品コード（材質 / 色 不同，例：<c>ﾄﾞｱﾁﾖｳﾊﾞﾝｾﾂﾄL(CC)</c> →
         /// <c>BBD0001LMATM</c> / <c>BBD0001LMHGT</c>），所以这里存列表，不是单个值。
@@ -102,6 +108,15 @@ namespace MSIFAITOOLS.Services
             get { return _partNames; }
         }
 
+        /// <summary>
+        /// 全部明细（按 CSV 出现顺序，部品コード 唯一）。
+        /// 「选择部品コード」窗口用它列出全部部品コード，并按部品名 / 部品コード 过滤。
+        /// </summary>
+        public IList<CmdPartMasterEntry> Entries
+        {
+            get { return _orderedEntries; }
+        }
+
         /// <summary>加入一条明细；部品コード 为空 / 已存在时忽略。</summary>
         public void Add(CmdPartMasterEntry entry)
         {
@@ -117,6 +132,7 @@ namespace MSIFAITOOLS.Services
             }
 
             _entries[entry.PartCode.Trim()] = entry;
+            _orderedEntries.Add(entry);
 
             // 部品名 → 部品コード（画面上「部品コード 为空 → 按部品名 推定」用）
             string partNameKey = MemberPartCatalogLoader.NormalizeKey(entry.PartName);

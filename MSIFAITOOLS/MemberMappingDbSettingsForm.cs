@@ -42,6 +42,38 @@ namespace MSIFAITOOLS
         /// <summary>测试连接 / 保存进行中（此时锁定输入与关闭）。</summary>
         private bool _busy;
 
+        // ───────────── 说明行 / 状态行自动换行（见 LayoutWrappedLabels） ─────────────
+
+        /// <summary>说明行（<see cref="lblHint"/>）下面的控件（说明行变高时整体下移）。</summary>
+        private Control[] _hintFollowers;
+
+        /// <summary>状态行（<see cref="lblStatus"/>）下面的控件（状态行变高时整体下移）。</summary>
+        private Control[] _statusFollowers;
+
+        /// <summary>上面两组控件的设计器基线 Top（第一次排版时记下）。</summary>
+        private int[] _hintFollowerTops;
+
+        /// <summary>状态行下面控件的设计器基线 Top。</summary>
+        private int[] _statusFollowerTops;
+
+        /// <summary>说明行 / 状态行 / 窗口客户区的设计器基线高度。</summary>
+        private int _hintBaseHeight;
+
+        /// <summary>状态行的设计器基线高度。</summary>
+        private int _statusBaseHeight;
+
+        /// <summary>窗口客户区的设计器基线高度。</summary>
+        private int _baseClientHeight;
+
+        /// <summary>当前已经加给说明行 / 状态行的额外高度（语言来回切换时按增量增减）。</summary>
+        private int _hintExtra;
+
+        /// <summary>当前已经加给状态行的额外高度。</summary>
+        private int _statusExtra;
+
+        /// <summary>基线是否已经记过（DPI 缩放完成后的第一次排版时记）。</summary>
+        private bool _layoutBaselineReady;
+
         /// <summary>默认维护 <c>connJP1</c>（部材名置换表 / genpin）的连接信息。</summary>
         public MemberMappingDbSettingsForm()
             : this(MemberMappingDbSettings.JP1ConnectionName)
@@ -71,6 +103,104 @@ namespace MSIFAITOOLS
             ApplyConnectionAppearance();
             UiLocalization.SetText(lblSettingsPath, "保存位置：" + MemberMappingDbSettingsStore.SettingsFilePath);
             LoadCurrentSettings();
+        }
+
+        /// <summary>
+        /// 窗口首次显示前（此时 DPI 缩放已完成）按当前文字排一次说明行 / 状态行。
+        /// </summary>
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+
+            // 语言切换时本处理器要排在 UiLocalization.Attach（构造里挂的）之后：
+            // 先用新语言把文字刷完，再按新文字量换行高度
+            UiText.LanguageChanged += UiText_LanguageChanged;
+            LayoutWrappedLabels();
+        }
+
+        /// <summary>窗口关闭时解除语言切换的挂接。</summary>
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            UiText.LanguageChanged -= UiText_LanguageChanged;
+
+            base.OnFormClosed(e);
+        }
+
+        /// <summary>界面语言切换了：UiLocalization 已把文字刷成新语言，这里按新文字重排。</summary>
+        private void UiText_LanguageChanged(object sender, EventArgs e)
+        {
+            LayoutWrappedLabels();
+        }
+
+        /// <summary>
+        /// 说明行（<see cref="lblHint"/>）与状态行（<see cref="lblStatus"/>）按<b>实际文字换行后的高度</b>撑开：
+        /// 这两行在日语下比中文长（说明行 2 行、状态行 2 行），固定的单行 / 两行高度会把文字裁掉。
+        /// 说明行变高 → 连接框与状态行一起下移；状态行变高 → 按钮下移；窗口客户区跟着变高。
+        /// <para>
+        /// 中文 / 日语来回切换时按<b>增量</b>增减（基线在设计器坐标经过 DPI 缩放后的第一次排版时记下），
+        /// 不会越撑越高。构造里（句柄还没建）不排版：此时 DPI 缩放还没做，等 <see cref="OnLoad"/> 统一排。
+        /// </para>
+        /// </summary>
+        private void LayoutWrappedLabels()
+        {
+            if (!IsHandleCreated || lblHint == null || lblStatus == null)
+            {
+                return;
+            }
+
+            if (!_layoutBaselineReady)
+            {
+                _layoutBaselineReady = true;
+                _hintBaseHeight = lblHint.Height;
+                _statusBaseHeight = lblStatus.Height;
+                _baseClientHeight = ClientSize.Height;
+
+                _hintFollowers = new Control[] { grpConnection, lblSettingsPath, lblStatus };
+                _statusFollowers = new Control[] { btnTest, btnSave, btnCancel };
+                _hintFollowerTops = CaptureTops(_hintFollowers);
+                _statusFollowerTops = CaptureTops(_statusFollowers);
+            }
+
+            // 按当前宽度量出换行后的高度（Label 在 AutoSize = false 时自动换行）
+            int hintExtra = Math.Max(0,
+                lblHint.GetPreferredSize(new Size(lblHint.Width, 0)).Height - _hintBaseHeight);
+            int statusExtra = Math.Max(0,
+                lblStatus.GetPreferredSize(new Size(lblStatus.Width, 0)).Height - _statusBaseHeight);
+
+            if (hintExtra == _hintExtra && statusExtra == _statusExtra)
+            {
+                return;
+            }
+
+            _hintExtra = hintExtra;
+            _statusExtra = statusExtra;
+            lblHint.Height = _hintBaseHeight + hintExtra;
+            lblStatus.Height = _statusBaseHeight + statusExtra;
+
+            for (int i = 0; i < _hintFollowers.Length; i++)
+            {
+                _hintFollowers[i].Top = _hintFollowerTops[i] + hintExtra;
+            }
+
+            for (int i = 0; i < _statusFollowers.Length; i++)
+            {
+                _statusFollowers[i].Top = _statusFollowerTops[i] + hintExtra + statusExtra;
+            }
+
+            ClientSize = new Size(ClientSize.Width, _baseClientHeight + hintExtra + statusExtra);
+        }
+
+        /// <summary>记下各控件的设计器基线 Top。</summary>
+        private static int[] CaptureTops(Control[] controls)
+        {
+            int[] tops = new int[controls.Length];
+
+            for (int i = 0; i < controls.Length; i++)
+            {
+                tops[i] = controls[i].Top;
+            }
+
+            return tops;
         }
 
         /// <summary>是否在维护 <c>connJP2</c>（部材 mapping / MSIF 库）。</summary>
@@ -302,6 +432,9 @@ namespace MSIFAITOOLS
         {
             lblStatus.ForeColor = color;
             UiLocalization.SetText(lblStatus, message);
+
+            // 状态文字变了（换行行数会变）：按新文字重新撑开状态行
+            LayoutWrappedLabels();
         }
 
         /// <summary>连接进行中不允许关闭窗口（避免回调访问已释放的控件）。</summary>

@@ -134,6 +134,10 @@
       <SubType>Form</SubType>
     </Compile>
     <!-- Excel 预览窗口（【分类结果】一览里选中 Excel 行时显示，无 Designer：界面用代码建） -->
+    <!-- 悬浮 AI 机器人右键「打开 AI 对话面板」：针对主画面当前选择的文件夹做多轮对话 -->
+    <Compile Include="AiChatForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="AiSettingsForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -172,7 +176,24 @@
     <Compile Include="MemberNamePickerForm.Designer.cs">
       <DependentUpon>MemberNamePickerForm.cs</DependentUpon>
     </Compile>
+    <!-- 「选择部品コード」窗口（部品基本信息画面点「部品コード」单元格打开）：
+         外观 / 交互与 MemberNamePickerForm 相同，按部品名 检索部品コード -->
+    <Compile Include="PartCodePickerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="PartCodePickerForm.Style.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="PartCodePickerForm.Designer.cs">
+      <DependentUpon>PartCodePickerForm.cs</DependentUpon>
+    </Compile>
     <Compile Include="WindowLayoutHelper.cs" />
+    <!-- 悬浮在屏幕最前端的「AI 机器人」小图标（无边框圆形窗口，代码自绘、无 Designer）：
+         单击把主画面还原并放到最前，按住可拖动；窗口 TopMost + 不抢焦点。
+         由 Program.Main 在主画面显示之前创建，见文件开头的类说明 -->
+    <Compile Include="AiRobotButtonForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Program.cs" />
     <Compile Include="Services\PdfSplitService.cs" />
     <Compile Include="Services\CadPartSplitterRunner.cs" />
@@ -191,6 +212,8 @@
     <Compile Include="Services\PartBasicInfo.cs" />
     <Compile Include="Services\XyCoordinateIndex.cs" />
     <Compile Include="Services\AiApiOptions.cs" />
+    <!-- 文件夹上下文快照（AI 对话面板的系统提示词素材） -->
+    <Compile Include="Services\AiChatFolderContextBuilder.cs" />
     <Compile Include="Services\AiSettingsStore.cs" />
     <Compile Include="Services\ChatCompletionClient.cs" />
     <Compile Include="Services\ClaudeCodeCliClient.cs" />

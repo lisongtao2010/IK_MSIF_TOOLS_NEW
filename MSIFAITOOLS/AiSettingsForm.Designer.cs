@@ -50,6 +50,8 @@ namespace MSIFAITOOLS
             this.chkShowKey = new System.Windows.Forms.CheckBox();
             this.lblTimeout = new System.Windows.Forms.Label();
             this.numTimeout = new System.Windows.Forms.NumericUpDown();
+            this.lblGateway = new System.Windows.Forms.Label();
+            this.txtGateway = new System.Windows.Forms.TextBox();
             this.lblNote = new System.Windows.Forms.Label();
             this.lblStatus = new System.Windows.Forms.Label();
             this.btnTest = new System.Windows.Forms.Button();
@@ -71,7 +73,7 @@ namespace MSIFAITOOLS
             this.lblTitle.Name = "lblTitle";
             this.lblTitle.Size = new System.Drawing.Size(240, 22);
             this.lblTitle.TabIndex = 0;
-            this.lblTitle.Text = "AI 设置（接口 / 本地 Claude Code）";
+            this.lblTitle.Text = "AI 设置（接口 / Cloudflare / 本地 Claude Code）";
             // 
             // lblSettingsPath
             // 
@@ -90,6 +92,8 @@ namespace MSIFAITOOLS
             this.grpConnection.Controls.Add(this.lblNote);
             this.grpConnection.Controls.Add(this.numTimeout);
             this.grpConnection.Controls.Add(this.lblTimeout);
+            this.grpConnection.Controls.Add(this.txtGateway);
+            this.grpConnection.Controls.Add(this.lblGateway);
             this.grpConnection.Controls.Add(this.chkShowKey);
             this.grpConnection.Controls.Add(this.txtApiKey);
             this.grpConnection.Controls.Add(this.lblApiKey);
@@ -387,6 +391,27 @@ namespace MSIFAITOOLS
             this.numTimeout.TabIndex = 10;
             this.numTimeout.Value = new decimal(new int[] { 180, 0, 0, 0 });
             // 
+            // lblGateway
+            // 
+            this.lblGateway.AutoSize = true;
+            this.lblGateway.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
+            this.lblGateway.Location = new System.Drawing.Point(232, 185);
+            this.lblGateway.Name = "lblGateway";
+            this.lblGateway.Size = new System.Drawing.Size(54, 17);
+            this.lblGateway.TabIndex = 11;
+            this.lblGateway.Text = "网关 ID";
+            this.lblGateway.Visible = false;
+            // 
+            // txtGateway
+            // 
+            this.txtGateway.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
+            this.txtGateway.Font = new System.Drawing.Font("Consolas", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.txtGateway.Location = new System.Drawing.Point(300, 181);
+            this.txtGateway.Name = "txtGateway";
+            this.txtGateway.Size = new System.Drawing.Size(306, 22);
+            this.txtGateway.TabIndex = 12;
+            this.txtGateway.Visible = false;
+            // 
             // lblNote
             // 
             this.lblNote.AutoSize = false;
@@ -503,7 +528,7 @@ namespace MSIFAITOOLS
             this.ShowIcon = false;
             this.ShowInTaskbar = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
-            this.Text = "AI 设置（接口 / 本地 Claude Code）";
+            this.Text = "AI 设置（接口 / Cloudflare / 本地 Claude Code）";
             this.grpConnection.ResumeLayout(false);
             this.grpConnection.PerformLayout();
             this.grpProvider.ResumeLayout(false);
@@ -531,6 +556,8 @@ namespace MSIFAITOOLS
         private System.Windows.Forms.CheckBox chkShowKey;
         private System.Windows.Forms.Label lblTimeout;
         private System.Windows.Forms.NumericUpDown numTimeout;
+        private System.Windows.Forms.Label lblGateway;
+        private System.Windows.Forms.TextBox txtGateway;
         private System.Windows.Forms.Label lblNote;
         private System.Windows.Forms.Label lblStatus;
         private System.Windows.Forms.Button btnTest;

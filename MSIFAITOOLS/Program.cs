@@ -24,7 +24,47 @@ namespace MSIFAITOOLS
             PrepareMemberNameMapping();
             PreparePdfRenderer();
 
-            Application.Run(new Form1());
+            Form1 mainForm = new Form1();
+
+            // 悬浮的「AI 机器人」小图标（无边框圆形窗口，始终显示在最前端）：
+            // 单击 = 把主画面还原并放到最前，按住可拖到屏幕任意位置（见 AiRobotButtonForm）。
+            // 只是快捷入口：创建失败也不影响主画面启动；主画面关闭时它自己跟着关闭。
+            AiRobotButtonForm robotButton = null;
+
+            try
+            {
+                robotButton = new AiRobotButtonForm(mainForm);
+                robotButton.Show();
+            }
+            catch (Exception)
+            {
+                // 图标只是快捷入口：创建失败就当作没有，主画面照常启动
+                if (robotButton != null)
+                {
+                    try
+                    {
+                        robotButton.Dispose();
+                    }
+                    catch (Exception)
+                    {
+                        // 释放失败也不必处理（进程里残留一个不可见的窗口对象）
+                    }
+
+                    robotButton = null;
+                }
+            }
+
+            try
+            {
+                Application.Run(mainForm);
+            }
+            finally
+            {
+                if (robotButton != null && !robotButton.IsDisposed)
+                {
+                    robotButton.Dispose();
+                }
+            }
         }
 
         /// <summary>

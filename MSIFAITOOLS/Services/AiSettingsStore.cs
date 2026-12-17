@@ -22,8 +22,11 @@ namespace MSIFAITOOLS.Services
         /// <summary>单次请求超时（秒）。</summary>
         public int TimeoutSeconds { get; set; }
 
-        /// <summary>调用方式：<c>api</c>（云端 OpenAI 兼容接口）或 <c>claude-cli</c>（本机 Claude Code CLI）。</summary>
+        /// <summary>调用方式：<c>api</c>（云端 OpenAI 兼容接口）/ <c>cloudflare</c>（Cloudflare AI Gateway）或 <c>claude-cli</c>（本机 Claude Code CLI）。</summary>
         public string Provider { get; set; }
+
+        /// <summary>Cloudflare AI Gateway 的网关 ID（作为 cf-aig-gateway-id 发送；其它调用方式忽略）。</summary>
+        public string GatewayId { get; set; }
 
         /// <summary>本机 Claude Code 的可执行文件路径（留空 = 自动查找）。</summary>
         public string ClaudeCliPath { get; set; }
@@ -107,6 +110,7 @@ namespace MSIFAITOOLS.Services
                     Model = GetText(data, "Model"),
                     TimeoutSeconds = GetInt(data, "TimeoutSeconds"),
                     Provider = GetText(data, "Provider"),
+                    GatewayId = GetText(data, "GatewayId"),
                     ClaudeCliPath = GetText(data, "ClaudeCliPath"),
                     ClaudeModel = GetText(data, "ClaudeModel"),
                     ClaudeCliEnvironment = GetText(data, "ClaudeCliEnvironment")
@@ -140,6 +144,7 @@ namespace MSIFAITOOLS.Services
                 data["Model"] = settings.Model ?? string.Empty;
                 data["TimeoutSeconds"] = settings.TimeoutSeconds;
                 data["Provider"] = settings.Provider ?? string.Empty;
+                data["GatewayId"] = settings.GatewayId ?? string.Empty;
                 data["ClaudeCliPath"] = settings.ClaudeCliPath ?? string.Empty;
                 data["ClaudeModel"] = settings.ClaudeModel ?? string.Empty;
                 data["ClaudeCliEnvironment"] = settings.ClaudeCliEnvironment ?? string.Empty;
