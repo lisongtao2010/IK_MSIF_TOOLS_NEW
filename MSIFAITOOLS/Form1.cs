@@ -705,19 +705,28 @@ namespace MSIFAITOOLS
         /// 结果写入 &lt;PDF 文件夹&gt;\AiAppData\&lt;図番号&gt;\（Part_NN.png / parts_info.json / parts_text.txt 等），
         /// 与本工具随后生成的 xy.txt / table.txt / plu_*.txt 位于同一子文件夹、互不覆盖。
         ///
-        /// 未勾选、找不到程序或分割失败时只记录警告，不阻断第 2 步（本工具自身的分解）。
+        /// 未勾选、找不到程序时只记录警告，不阻断第 2 步（本工具自身的分解）；
+        /// 程序找到了但分割失败（退出码非 0：有图纸失败 / 输入无效 / 启动异常）时，
+        /// 由调用方 <see cref="RunSplitAsync"/> 弹「错误」对话框并<b>停止后续步骤</b>
+        /// （见 <see cref="IsCadSplitFailure"/> / <see cref="ShowCadSplitFailureDialog"/>）：
+        /// 失败图纸缺零件分割产物，继续跑第 2 步与【CMD 分析】/【AI 分析】只会得到缺数据的结果。
         /// 注意：本方法在后台线程执行（由 BtnStart_Click 的 Task.Run 调用），
         /// 界面刷新走 AppendLog / SetStatus / RunOnUi，它们内部已处理线程切换。
         /// </summary>
         /// <param name="folder">PDF 所在文件夹。</param>
-        private void RunCadPartSplitterStep(string folder)
+        /// <returns>
+        /// 第 1 步的执行结果（<see cref="CadPartSplitResult"/>）；按设置跳过（未勾选 CadSplit）时返回 null。
+        /// 调用方（<see cref="RunSplitAsync"/>）据此判断要不要弹「错误」对话框
+        /// （见 <see cref="ShowCadSplitFailureDialog"/>）。
+        /// </returns>
+        private CadPartSplitResult RunCadPartSplitterStep(string folder)
         {
             AppendLog("--------------------------------------------------", Color.FromArgb(90, 90, 90));
 
             if (chkCadSplit != null && !chkCadSplit.Checked)
             {
                 AppendLog("已按设置跳过 CadPartSplitter 零件分割。", Color.FromArgb(255, 200, 120));
-                return;
+                return null;
             }
 
             AppendLog("第 1 步：调用 CadPartSplitter 做零件分割", Color.FromArgb(120, 200, 255));
@@ -730,7 +739,7 @@ namespace MSIFAITOOLS
             {
                 AppendLog("已跳过 CadPartSplitter 零件分割：" + cadResult.ErrorMessage,
                     Color.FromArgb(255, 200, 120));
-                return;
+                return cadResult;
             }
 
             AppendLog("调用程序：" + cadResult.ExePath, Color.FromArgb(180, 180, 180));
@@ -743,7 +752,7 @@ namespace MSIFAITOOLS
                         ? "CadPartSplitter 零件分割完成。"
                         : "CadPartSplitter 零件分割完成：" + cadResult.Summary,
                     Color.FromArgb(150, 220, 150));
-                return;
+                return cadResult;
             }
 
             AppendLog("CadPartSplitter 未全部成功：" + cadResult.ErrorMessage, Color.FromArgb(255, 200, 120));
@@ -754,7 +763,25 @@ namespace MSIFAITOOLS
                     Color.FromArgb(255, 200, 120));
             }
 
-            AppendLog("继续执行第 2 步（本工具的 PDF 分解）。", Color.FromArgb(255, 200, 120));
+            AppendLog("CadPartSplitter 零件分割失败：停止后续步骤（不执行第 2 步的 PDF 分解，" +
+                "也不执行【CMD 分析】/【AI 分析】）。", Color.FromArgb(255, 140, 140));
+            return cadResult;
+        }
+
+        /// <summary>
+        /// 第 1 步（CadPartSplitter）是否算<b>失败</b>（<see cref="RunSplitAsync"/> 据此停止后续步骤）：
+        /// <list type="bullet">
+        ///   <item><description>未勾选 <c>CadSplit</c>（<paramref name="cadResult"/> 为 null）→ 不算（按设置跳过第 1 步）；</description></item>
+        ///   <item><description>找不到 <c>CadPartSplitter.exe</c>（<see cref="CadPartSplitResult.ExeFound"/> = false）→ 不算
+        ///   （只记警告，照常执行第 2 步）；</description></item>
+        ///   <item><description>启动了但退出码非 0（有图纸失败 / 输入无效 / 启动异常）→ <b>算失败</b>：
+        ///   失败图纸缺零件分割产物，第 2 步与【CMD 分析】/【AI 分析】都不再执行。</description></item>
+        /// </list>
+        /// </summary>
+        /// <param name="cadResult">第 1 步的执行结果（跳过时为 null）。</param>
+        private static bool IsCadSplitFailure(CadPartSplitResult cadResult)
+        {
+            return cadResult != null && cadResult.ExeFound && !cadResult.Success;
         }
 
         /// <summary>
@@ -768,6 +795,72 @@ namespace MSIFAITOOLS
             }
 
             AppendLog("[CAD] " + line, Color.FromArgb(170, 190, 210));
+        }
+
+        /// <summary>
+        /// 第 1 步（CadPartSplitter）有图纸失败（PDF 解析 / 渲染 / 分割失败）时，
+        /// <b>立即</b>弹出「错误」对话框，把失败清单（文件名 → 失败原因）直接摆到用户面前。
+        /// <para>
+        /// 只写日志不够：失败图纸在 <c>AiAppData\&lt;図番号&gt;</c> 下缺零件分割产物，
+        /// 下游【CMD 分析】就会缺数据；而且【一括执行】会因为「看起来成功」继续往下跑。
+        /// 所以只要 CadPartSplitter 退出码非 0 就一定要弹框，并由
+        /// <see cref="RunSplitAsync"/> 停止后续步骤（见 <see cref="IsCadSplitFailure"/>）。
+        /// </para>
+        /// </summary>
+        /// <param name="cadResult">第 1 步的执行结果；未执行（未勾选 CadSplit / 没找到 exe）时为 null。</param>
+        private void ShowCadSplitFailureDialog(CadPartSplitResult cadResult)
+        {
+            if (cadResult == null || !cadResult.ExeFound || cadResult.Success)
+            {
+                return;
+            }
+
+            // 失败清单只列前 N 条，其余让用户去【运行日志】看（[CAD] 前缀的原始输出都在那里）
+            const int MaxListedFailures = 15;
+
+            List<string> lines = new List<string>();
+
+            lines.Add("PDF 零件分割（CadPartSplitter）失败：已停止后续步骤" +
+                      "（本次未执行 PDF 分解，也未执行【CMD 分析】/【AI 分析】）。");
+            lines.Add("失败的图纸缺少零件分割产物（下游 CMD 分析会缺数据）。");
+
+            if (!string.IsNullOrEmpty(cadResult.Summary))
+            {
+                lines.Add(cadResult.Summary);
+            }
+            else if (!string.IsNullOrEmpty(cadResult.ErrorMessage))
+            {
+                lines.Add(cadResult.ErrorMessage);
+            }
+
+            IList<string> failedItems = cadResult.FailedItems;
+
+            if (failedItems != null && failedItems.Count > 0)
+            {
+                lines.Add(string.Empty);
+                lines.Add("失败清单（共 " + failedItems.Count + " 张）：");
+
+                int listed = Math.Min(failedItems.Count, MaxListedFailures);
+
+                for (int i = 0; i < listed; i++)
+                {
+                    lines.Add((i + 1) + ". " + failedItems[i]);
+                }
+
+                if (failedItems.Count > MaxListedFailures)
+                {
+                    lines.Add("…… 还有 " + (failedItems.Count - MaxListedFailures) +
+                              " 张未列出，完整清单见【运行日志】的 [CAD] 输出。");
+                }
+            }
+            else
+            {
+                lines.Add(string.Empty);
+                lines.Add("未能从 CadPartSplitter 的输出里解析出失败清单，详见【运行日志】的 [CAD] 输出。");
+            }
+
+            ShowMessage(string.Join(Environment.NewLine, lines.ToArray()), "错误",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         /// <summary>
@@ -806,7 +899,10 @@ namespace MSIFAITOOLS
             /// </summary>
             ExistingResultRead,
 
-            /// <summary>前置检查不通过 / 执行异常 / 分解失败。</summary>
+            /// <summary>
+            /// 前置检查不通过 / 执行异常 / 分解失败 /
+            /// 第 1 步 CadPartSplitter 零件分割失败（此时第 2 步与后续步骤都未执行）。
+            /// </summary>
             Failed
         }
 
@@ -824,6 +920,12 @@ namespace MSIFAITOOLS
         /// （返回 <see cref="SplitRunOutcome.ExistingResultRead"/>）——
         /// 【一括执行】遇到它就结束，不再跑【CMD 分析】/【AI 分析】；
         /// 单独点【开始分解】时只把结果还原到画面上，用户自己接着点需要的步骤。
+        /// </para>
+        /// <para>
+        /// 第 1 步（CadPartSplitter 零件分割）<b>失败时立即停止</b>：不再执行第 2 步（本工具的
+        /// PDF 分解），返回 <see cref="SplitRunOutcome.Failed"/> ——【一括执行】据此不再往下跑
+        /// 【CMD 分析】/【AI 分析】。未勾选 <c>CadSplit</c> 或找不到 <c>CadPartSplitter.exe</c>
+        /// 不算失败（见 <see cref="IsCadSplitFailure"/>），照常执行第 2 步。
         /// </para>
         /// </summary>
         /// <param name="showCompletionDialog">是否弹出结束 / 失败对话框。</param>
@@ -915,6 +1017,8 @@ namespace MSIFAITOOLS
 
             PdfSplitResult result = null;
             Exception failure = null;
+            // 第 1 步（CadPartSplitter）的结果：后台线程里填，结束后据此决定要不要弹「错误」对话框
+            CadPartSplitResult cadResult = null;
 
             try
             {
@@ -926,8 +1030,14 @@ namespace MSIFAITOOLS
                 {
                     // 第 1 步：先调用 CadPartSplitter 做零件分割（Part_NN.png / parts_info.json 等），
                     // 结果落在同一个 <PDF 文件夹>\AiAppData\<図番号> 下，与本工具的 txt 结果互不覆盖。
-                    // 找不到程序或分割失败只记警告，不阻断第 2 步。
-                    RunCadPartSplitterStep(folder);
+                    // 找不到程序只记警告、照常往下跑；分割失败（退出码非 0）则立即停止：
+                    // 不执行第 2 步，返回后由「错误」对话框列出失败清单并返回 Failed。
+                    cadResult = RunCadPartSplitterStep(folder);
+
+                    if (IsCadSplitFailure(cadResult))
+                    {
+                        return null;
+                    }
 
                     // 第 2 步：本工具自身的分解（xy / table / plu 等文本结果）
                     ReportLocalSplitStart(pdfFiles.Length);
@@ -943,6 +1053,22 @@ namespace MSIFAITOOLS
             }
 
             SetRunning(false);
+
+            // 第 1 步有图纸解析 / 分割失败 → 立即弹「错误」对话框（不能只写日志），并停止后续步骤
+            ShowCadSplitFailureDialog(cadResult);
+
+            // 第 1 步（CadPartSplitter）失败 → 立即停止：第 2 步没有执行，
+            // 返回 Failed 让【一括执行】不再往下跑【CMD 分析】/【AI 分析】。
+            if (IsCadSplitFailure(cadResult))
+            {
+                AppendLog("已停止：CadPartSplitter 零件分割失败，未执行第 2 步（本工具的 PDF 分解）" +
+                    "及后续【CMD 分析】/【AI 分析】。", Color.FromArgb(255, 140, 140));
+                SetStatus("零件分割失败，已停止后续步骤", Color.FromArgb(198, 40, 40));
+                SetProgressText("已停止（零件分割失败）");
+                progressBar.Style = ProgressBarStyle.Continuous;
+                progressBar.Value = 0;
+                return SplitRunOutcome.Failed;
+            }
 
             if (failure != null)
             {
@@ -1637,12 +1763,13 @@ namespace MSIFAITOOLS
 
             if (splitOutcome != SplitRunOutcome.Success)
             {
-                AppendLog("一括执行已停止：【开始分解】未成功，后续【CMD 分析】/【AI 分析】未执行。",
-                    Color.FromArgb(255, 140, 140));
+                AppendLog("一括执行已停止：【开始分解】未成功（含 CadPartSplitter 零件分割失败），" +
+                    "后续【CMD 分析】/【AI 分析】未执行。", Color.FromArgb(255, 140, 140));
                 SetStatus("一括执行已停止（开始分解失败）", Color.FromArgb(198, 40, 40));
 
                 ShowMessage(
-                    UiText.T("一括执行已停止。\n\n【开始分解】未成功，后续【CMD 分析】/【AI 分析】没有执行。\n\n" +
+                    UiText.T("一括执行已停止。\n\n【开始分解】未成功（含 CadPartSplitter 零件分割失败的情形），" +
+                             "后续【CMD 分析】/【AI 分析】没有执行。\n\n" +
                              "原因见【运行日志】，处理后可以重新点击【一括执行】，或单独重试某一步。"),
                     "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;

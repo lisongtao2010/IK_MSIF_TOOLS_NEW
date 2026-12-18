@@ -1071,9 +1071,15 @@ $reportReadme += '   https://www.virustotal.com/gui/home/upload 上传 MSIFAITOO
 $reportReadme += '   每个报毒的厂商点进去，页面上都有 "Submit false positive" / 误报提交入口，'
 $reportReadme += '   粘贴同一份 02_提交正文_EN.txt 即可（Trend Micro / Symantec / McAfee 各自都收）'
 $reportReadme += ''
+$reportReadme += '   Symantec（SEP，公司统一部署的就是它）专用入口：https://symsubmit.symantec.com/'
+$reportReadme += '   → 选 Security/Files → False Positive（Incorrect Detection）→ 上传被报的 exe'
+$reportReadme += '   → 说明粘贴 02_提交正文_EN.txt（只把检测名称改成 SEP 里显示的名字，如 WS.Reputation.1 / Heur.AdvML.B）'
+$reportReadme += '   → 注意：不要把单个 exe 拷给别人用，要发整个 zip（见 docs\病毒误报_对策.md 第 9 章）'
+$reportReadme += ''
 $reportReadme += '③ 公司内部杀毒（同事端是公司统一管理时，这条最省事、永久有效）'
 $reportReadme += '   把 04_哈希清单.txt 发给信息安全/IT，请他们在管理控制台按 SHA-256 加白名单。'
 $reportReadme += '   不需要证书、不需要改代码，加一次 = 这个版本以后不再报。'
+$reportReadme += '   日文申请邮件正文已写好：05_社内除外申請_JP.txt（把 04 作为附件一起发即可）。'
 $reportReadme += ''
 $reportReadme += '提交后一般 24〜72 小时出结果；同一哈希重复提交会更快。'
 Write-LinesFile -Path (Join-Path $reportDir '01_怎么提交.txt') -Lines $reportReadme
@@ -1152,6 +1158,61 @@ $jpBody += ''
 $jpBody += 'ご確認のほど、よろしくお願いいたします。'
 Write-LinesFile -Path (Join-Path $reportDir '03_提交正文_JP.txt') -Lines $jpBody
 
+# --------------------------------- 5.5.1) 公司内部（情シス / 資訊安全）宛の除外申請メール
+# 社内に Symantec Endpoint Protection が一括配布されている場合、厂商への誤検知報告より
+# 「SEPM 管理控制台で該当ハッシュを例外登録」してもらうのが唯一の恒久解（無料・即日・全社有効）。
+# 日本語でそのまま送れる本文をここで生成しておく（検知名だけ空位）。
+$mainExeInPackage = Join-Path $publishDir ($ProjectName + '.exe')
+$signerNote = '未署名（署名なし）'
+try {
+    if (Test-Path -LiteralPath $mainExeInPackage) {
+        $sigNow = Get-AuthenticodeSignature -LiteralPath $mainExeInPackage
+        if ($null -ne $sigNow.SignerCertificate) {
+            $signerNote = $sigNow.SignerCertificate.Subject + ' / SHA-1 ' + $sigNow.SignerCertificate.Thumbprint
+        }
+    }
+}
+catch {
+    $signerNote = '未署名（署名なし）'
+}
+
+$jpInternal = @()
+$jpInternal += '件名：【誤検知】社内業務ツール MSIFAITOOLS のウイルス検知除外（ホワイトリスト登録）のお願い'
+$jpInternal += ''
+$jpInternal += 'お世話になっております。MSIF（LIXIL）の<氏名>です。'
+$jpInternal += ''
+$jpInternal += '社内業務用に自作したツール（C# / .NET Framework 4.8 製・社内配布専用）が、'
+$jpInternal += 'Symantec Endpoint Protection（SEP）でウイルスとして検知・隔離されます。'
+$jpInternal += 'マルウェアではなく誤検知ですので、SEPM 管理コンソールでの除外登録を'
+$jpInternal += 'お願いできますでしょうか。'
+$jpInternal += ''
+$jpInternal += '――――――――――――――――――――――――――――――'
+$jpInternal += ('製品名　　　：{0} {1}' -f $ProjectName, $version)
+$jpInternal += '検知名　　　：<SEP の「隔離」/「履歴」に表示された名前。例：WS.Reputation.1 / Heur.AdvML.B / Trojan.Gen.MBT>'
+$jpInternal += '対象ファイル：MSIFAITOOLS.exe（同梱の CadPartSplitter\CadPartSplitter.exe も同様）'
+$jpInternal += ('署名　　　　：' + $signerNote)
+$jpInternal += ('ビルド日　　：' + (Get-Date -Format 'yyyy-MM-dd'))
+$jpInternal += '配布方法　　：社内共有フォルダ / USB メモリ（インターネット配布なし）'
+$jpInternal += 'SHA-256　　：'
+foreach ($line in $exeHashLines) { $jpInternal += ('  ' + $line) }
+$jpInternal += ('  リリースパッケージ(zip)：{0}' -f $zipHash)
+$jpInternal += '――――――――――――――――――――――――――――――'
+$jpInternal += ''
+$jpInternal += 'ツールの動作（すべて意図した処理です）：'
+$jpInternal += '・同梱の CadPartSplitter.exe を起動し、CAD 図面 PDF を分割します。'
+$jpInternal += '・社内 SQL Server（10.103.126.x:1433）から部品マスタを参照します。'
+$jpInternal += '・ローカルに D:\MSIFDB と %APPDATA%\MSIFAITOOLS を作成しキャッシュを保存します。'
+$jpInternal += '・Pdfium（PDF 描画）と SQLite（ローカル DB）のネイティブ DLL を同梱しています。'
+$jpInternal += '・インターネットからの取得・実行、サービス登録、自動起動の設定、待ち受けポートはありません。'
+$jpInternal += ''
+$jpInternal += 'ご確認のほど、よろしくお願いいたします。'
+$jpInternal += ''
+$jpInternal += '※ 管理者の方へ：SEPM「ウイルスおよびスパイウェア対策ポリシー」→ 例外（除外）に'
+$jpInternal += '   上記 SHA-256 を登録いただければ、このバージョンは社内すべての PC で検知されなくなります。'
+$jpInternal += '   将来的には、社内 CA のコード署名証明書で署名したファイルを発行元ごと除外'
+$jpInternal += '   していただくのが最も安定します（現在申請準備中です）。'
+Write-LinesFile -Path (Join-Path $reportDir '05_社内除外申請_JP.txt') -Lines $jpInternal
+
 Write-Host ''
 Write-Host '================ 发布完成 ================' -ForegroundColor Green
 Write-Host ("目录      : {0}" -f $publishDir)
@@ -1186,3 +1247,4 @@ Write-Host '     （一次即可，不需要管理员；装完就不再显示「
 Write-Host ('  3. 如果杀毒软件仍然报毒：打开 ' + (Split-Path -Leaf $reportDir) + '\01_怎么提交.txt 照做，')
 Write-Host '     里面英文/日文正文和哈希都填好了；最省事的一条是把 04_哈希清单.txt 交给公司'
 Write-Host '     信息安全按哈希加白 —— 那一条不需要证书，加一次这个版本就不再报。'
+Write-Host '     给公司信息安全（SEPM 管理员）的日文申请邮件：05_社内除外申請_JP.txt。'

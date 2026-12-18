@@ -140,7 +140,7 @@ namespace MSIFAITOOLS
             this.lblVersion.Name = "lblVersion";
             this.lblVersion.Size = new System.Drawing.Size(39, 18);
             this.lblVersion.TabIndex = 2;
-            this.lblVersion.Text = "v1.8.0";
+            this.lblVersion.Text = "v1.9.0";
             // 
             // lblAppSub
             // 

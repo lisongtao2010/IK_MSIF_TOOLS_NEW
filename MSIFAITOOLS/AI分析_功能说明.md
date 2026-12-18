@@ -115,6 +115,9 @@ Form1（主窗口）
 > 【开始分解】→【CMD 分析】→【AI 分析】：复用 `RunSplitAsync` / `RunCmdAnalysisAsync` /
 > `RunAiAnalysisAsync`（中间步骤不弹「完成」框，最后统一弹一次）；
 > 任何一步返回 `false`（前置检查不通过 / 异常）就停下，不再跑后面的步骤。
+> 第 1 步 CadPartSplitter 零件分割失败（退出码非 0）时 `RunSplitAsync` 立即停止并返回 `SplitRunOutcome.Failed`：
+> 第 2 步（本工具的 PDF 分解）与【CMD 分析】/【AI 分析】都不执行（见 `Form1.IsCadSplitFailure`）；
+> 未勾选 `CadSplit` 或找不到 `CadPartSplitter.exe` 不算失败，照常执行第 2 步。
 > 分解时「是否重新分解」的询问框照常弹（那是决定，不是提示）：
 > 「是」= 重新分解并覆盖现有结果，然后接着跑【CMD 分析】→【AI 分析】；
 > **「否」= 只读取现有的分解结果（寄存信息）与分类清单，【一括执行】到此结束** ——

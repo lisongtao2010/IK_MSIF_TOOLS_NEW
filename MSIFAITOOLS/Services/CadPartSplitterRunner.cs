@@ -14,6 +14,7 @@ namespace MSIFAITOOLS.Services
         public CadPartSplitResult()
         {
             ExitCode = -1;
+            FailedItems = new List<string>();
         }
 
         /// <summary>找到并成功启动了外部 CadPartSplitter.exe 时为 true（找不到时由调用方跳过第 1 步）。</summary>
@@ -36,6 +37,13 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>CadPartSplitter 自己输出的汇总行（形如「共 N 张：成功 X，失败 Y，零件合计 Z 个」）。</summary>
         public string Summary { get; set; }
+
+        /// <summary>
+        /// 失败明细（每条形如「文件名 → 失败原因」），解析自 CadPartSplitter 输出里的
+        /// <c>[WARN] 失败清单：</c> 段落；全部成功时为空列表。
+        /// 界面用它拼「错误」对话框的失败清单（见 Form1.ShowCadSplitFailureDialog）。
+        /// </summary>
+        public IList<string> FailedItems { get; set; }
 
         /// <summary>本次执行耗时（毫秒）。</summary>
         public long ElapsedMilliseconds { get; set; }
@@ -85,6 +93,12 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>失败时拼进错误信息的末尾行数。</summary>
         private const int TailLineCount = 8;
+
+        /// <summary>
+        /// 失败清单段落的起始标记：CadPartSplitter 命令行批量结束、有失败项时先打这一行，
+        /// 之后的每一行形如 <c>        文件名 → 失败原因</c>（见 CadPartSplitter 的 CommandLineRunner）。
+        /// </summary>
+        private const string FailureListMarker = "[WARN] 失败清单";
 
         /// <summary>
         /// 取要执行的 <c>CadPartSplitter.exe</c>，优先级依次为：
@@ -356,6 +370,7 @@ namespace MSIFAITOOLS.Services
             {
                 result.OutputTail = BuildTail(lines);
                 result.Summary = FindSummary(lines);
+                result.FailedItems = CollectFailedItems(lines);
             }
 
             result.Success = result.ExitCode == 0;
@@ -510,6 +525,62 @@ namespace MSIFAITOOLS.Services
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// 从输出里取出「失败清单」段落（每条形如「文件名 → 失败原因」）。
+        /// <para>
+        /// 段落从包含 <see cref="FailureListMarker"/> 的那一行开始，之后的每一行只要带 <c>→</c>
+        /// 就算一条失败明细；遇到以 <c>[</c> 开头的其它日志行（例如 <c>--list</c> 的输出）即结束。
+        /// 找不到该段落（例如退出码 1、启动失败）时返回空列表，由调用方用
+        /// <see cref="CadPartSplitResult.ErrorMessage"/> / <see cref="CadPartSplitResult.OutputTail"/> 兜底。
+        /// </para>
+        /// </summary>
+        private static List<string> CollectFailedItems(List<string> lines)
+        {
+            List<string> failedItems = new List<string>();
+
+            if (lines == null)
+            {
+                return failedItems;
+            }
+
+            bool inFailureList = false;
+
+            foreach (string line in lines)
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                if (!inFailureList)
+                {
+                    if (line.IndexOf(FailureListMarker, StringComparison.Ordinal) >= 0)
+                    {
+                        inFailureList = true;
+                    }
+
+                    continue;
+                }
+
+                string trimmed = line.Trim();
+
+                if (trimmed.IndexOf('→') < 0)
+                {
+                    // 清单已经结束（后面又出现了别的日志）→ 不再往下收
+                    if (trimmed.StartsWith("[", StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                failedItems.Add(trimmed);
+            }
+
+            return failedItems;
         }
 
     }

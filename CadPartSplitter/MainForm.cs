@@ -743,7 +743,7 @@ namespace CadPartSplitter
                 int ok = 0;
                 int failed = 0;
                 int partTotal = 0;
-                var failedNames = new List<string>();
+                var failedDetails = new List<string>();
 
                 foreach (BatchItemResult item in results)
                 {
@@ -755,7 +755,9 @@ namespace CadPartSplitter
                     else
                     {
                         failed++;
-                        failedNames.Add(Path.GetFileName(item.InputFile));
+                        // 失败原因一起列进对话框：只看文件名还得回头翻日志才知道是渲染 / 解析挂了
+                        failedDetails.Add(Path.GetFileName(item.InputFile) + " → "
+                                          + (item.ErrorMessage ?? string.Empty));
                     }
                 }
 
@@ -780,12 +782,13 @@ namespace CadPartSplitter
                 if (failed > 0)
                     summary += Environment.NewLine + Environment.NewLine
                              + "失败清单（详见日志）：" + Environment.NewLine
-                             + string.Join(Environment.NewLine, failedNames.ToArray());
+                             + string.Join(Environment.NewLine, failedDetails.ToArray());
 
                 MessageBox.Show(this, summary,
                     failed == 0 ? "批量处理完成" : "批量处理完成（有失败）",
                     MessageBoxButtons.OK,
-                    failed == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    failed == 0 ? MessageBoxIcon.Information
+                                : (ok == 0 ? MessageBoxIcon.Error : MessageBoxIcon.Warning));
             }
             catch (Exception ex)
             {

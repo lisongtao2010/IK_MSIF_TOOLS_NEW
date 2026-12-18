@@ -46,7 +46,7 @@ namespace CadPartSplitter
     ///   --no-burn-text   关闭「把文字层补画回零件图」（默认按 PDF 词框把渲染没画出来的日文补进 Part_XX.png）
     ///   --no-irregular-split-large 关闭「大块再拆」（矩形分割出了多块时，对够大的块再按像素归属拆一次）
     ///   --irregular-large-ratio &lt;值&gt; 「大块再拆」的面积门槛（块外接框面积占整页比例，默认 0.02）
-    ///   --jobs &lt;值&gt;     批量并行度：0 = 自动（默认，min(CPU 核数, 可用内存/1.5GB)），1 = 逐张串行，N = 同时 N 张
+    ///   --jobs &lt;值&gt;     批量并行度：当前批量固定逐张串行（单线程），0 / N 都按 1 张跑（见 DetectorOptions.MaxParallelJobs）
     ///   --no-intra-parallel 关闭「单张图纸内部并行」（渲染 ∥ 文字层解析、文字补画）
     ///   --no-perf        关闭分阶段耗时统计（不打 [PERF] 日志、不写 perf.txt / classify\perf_batch.csv）
     ///
@@ -591,9 +591,18 @@ namespace CadPartSplitter
                         break;
 
                     case "--jobs":
-                        // 批量并行度：0 = 自动（min(CPU 核数, 可用内存 / 1.5GB)），1 = 逐张串行，N = 固定 N 张
+                        // 批量并行度：当前 MaxParallelJobs = 1 → 批量固定逐张串行（单线程），
+                        // 0 = 自动、1 = 串行、N > 1 都会被 EffectiveJobs 压到 1 张；
+                        // 参数保留：把 DetectorOptions.MaxParallelJobs 调大即恢复多张并行。
                         if (TryGetNextInt(args, ref i, out int jobs))
+                        {
                             opts.Jobs = jobs < 0 ? 0 : jobs;
+
+                            if (opts.Jobs > DetectorOptions.MaxParallelJobs)
+                                Console.WriteLine("[WARN] --jobs " + opts.Jobs
+                                                  + " 不生效：批量当前固定逐张串行（上限 "
+                                                  + DetectorOptions.MaxParallelJobs + " 张）。");
+                        }
                         break;
 
                     case "--no-intra-parallel":
@@ -686,10 +695,12 @@ namespace CadPartSplitter
             Console.WriteLine("  --no-strip-annot 关闭「PDF 批注 / 图章清理」（默认渲染前先删注释另存 <图纸名>_clean.pdf）");
             Console.WriteLine("  --no-strip-triangle 关闭「△1 / △2 改版注記符号擦除」");
             Console.WriteLine("                （默认在 clean.pdf 里把「3 顶点小三角 + 框内数字」的矢量对象删掉）");
-            Console.WriteLine("  --jobs <N>     批量并行度：0 = 自动（默认，min(CPU 核数, 可用内存/1.5GB)），");
-            Console.WriteLine("                1 = 逐张串行（排查问题时用），N = 同时处理 N 张（上限 64）");
+            Console.WriteLine("  --jobs <N>     批量并行度：当前固定逐张串行（单线程，MaxParallelJobs = "
+                              + DetectorOptions.MaxParallelJobs + "），0 / N 都按 1 张跑；");
+            Console.WriteLine("                参数保留：调大 DetectorOptions.MaxParallelJobs 后 0 = 自动"
+                              + "（min(CPU 核数, 可用内存/1.5GB, 上限)）");
             Console.WriteLine("  --no-intra-parallel 关闭「单张图纸内部并行」");
-            Console.WriteLine("                （渲染 ∥ 文字层解析、文字补画；批量已并行时自动关闭）");
+            Console.WriteLine("                （渲染 ∥ 文字层解析、文字补画；批量并行时自动关闭，当前批量串行 → 默认开）");
             Console.WriteLine("  --no-perf      关闭分阶段耗时统计（不打 [PERF] 日志，不写 perf.txt / perf_batch.csv）");
             Console.WriteLine();
             Console.WriteLine("输出：");

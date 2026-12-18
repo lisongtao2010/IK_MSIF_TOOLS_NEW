@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CadPartSplitter 应用程序清单（Application Manifest）。
+
+  与主程序 ..\MSIFAITOOLS\app.manifest 保持同一套写法（见 MSIFAITOOLS\docs\病毒误报_对策.md 第 1、2 章）。
+  本工程原先没有清单：未签名 + 无清单 + 版本号固定 1.0.0.0 的 exe，
+  在安全软件 / SmartScreen 眼里就是「来历不明的野包」，误报概率明显更高。
+
+    1) requestedExecutionLevel = asInvoker
+       —— 明确声明「本程序不需要管理员权限」，不走 UAC 文件/注册表虚拟化。
+    2) supportedOS 声明
+       —— 告诉 Windows 7/8/8.1/10/11「这个程序支持你」。
+    3) 与版本信息（Properties\AssemblyInfo.cs）+ Authenticode 签名（Tools\Publish-Signed.ps1）配合。
+
+  刻意没有写的东西：
+    * dpiAware / dpiAwareness
+       —— 本程序的 DPI 感知由 App.config 的 System.Windows.Forms.ApplicationConfigurationSection
+          （DpiAwareness = System）+ MainForm 的 AutoScaleMode.Dpi 控制，这里不重复声明。
+    * activeCodePage = UTF-8
+       —— 本程序大量处理 Shift-JIS / 中文文本（PDF 文字层、CSV 导出），改了极易乱码，不要加。
+-->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.1.0" name="CadPartSplitter.app" />
+
+  <!-- 以「当前用户权限」运行，不弹 UAC -->
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 7 -->
+      <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}" />
+      <!-- Windows 8 -->
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}" />
+      <!-- Windows 8.1 -->
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}" />
+      <!-- Windows 10 / Windows 11 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+    </application>
+  </compatibility>
+
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <!-- 长路径（>260 字符）支持：输出目录按 输入文件夹\AiAppData\图纸名\ 层层建，容易超长。
+           生效前提是目标机注册表 HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1，
+           没开时这一项无副作用。 -->
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>

@@ -11,5 +11,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("CadPartSplitter")]
 [assembly: AssemblyCopyright("Copyright © 2026 MSIF")]
 [assembly: ComVisible(false)]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+// 每次对外发版请递增版本号：客户 / 安全软件看到「版本号永远 1.0.0.0、文件哈希却每次都变」的 exe，
+// 更容易按可疑程序处理，而且同一版本的误报加白结果无法沿用到新文件（hash 变了要重新提交）。
+// 1.0.1.0：补 app.manifest（asInvoker / supportedOS / longPathAware）、批量对话框列出失败原因
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]

@@ -906,17 +906,37 @@ namespace CadPartSplitter
         // ── 性能 / 并行 ───────────────────────────────────────────────────────
 
         /// <summary>
-        /// 批量模式同时处理几张图纸（0 = 自动，默认）。
+        /// 同时处理的图纸张数<b>上限</b>（硬上限）：批量并行度再大也不会超过这个数
+        /// （自动值与 <c>--jobs N</c> 都受它约束，见 <see cref="EffectiveJobs"/>）。
         ///
         /// <para>
-        /// 每张图纸是**完全独立**的活（各自的 _clean.pdf、各自的 tables / PNG / CSV 目录），
-        /// 所以批量处理天然可以并行：N 张一起跑，总耗时接近「单张耗时 × N / 并行度」。
+        /// 当前值 = <b>1</b>：批量固定逐张串行（单线程）。原因是 300 DPI 图纸单张在位图阶段峰值
+        /// 约 1.5 GB，而渲染走的 PDFium（<see cref="PdfRenderer.RenderPage"/>）没有全局锁 ——
+        /// 整批 12 张并行时出现过 16/20 张在「渲染」阶段失败（见 <c>classify\perf_batch.csv</c>，
+        /// 失败行只记到「渲染」一条阶段耗时）。串行虽然慢，但每张图纸的内存 / 句柄互不打架。
         /// </para>
         ///
         /// <para>
-        /// 自动值取 <c>min(CPU 核数, 可用物理内存 / 1.5 GB)</c>（见 <see cref="EffectiveJobs"/>）：
-        /// 300 DPI 的 A1 图纸单张在位图阶段峰值约 1.5 GB，只看核数会把内存打爆 ——
-        /// 一旦开始换页，并行比串行还慢。<c>--jobs 1</c> 回到逐张串行（排查问题时用）。
+        /// 将来确认并发安全、想重新开并行时，把这个常量调大即可：<see cref="EffectiveJobs"/> 里的
+        /// <c>min(CPU 核数, 可用内存 / 1.5 GB, MaxParallelJobs)</c> 公式不用改。
+        /// </para>
+        /// </summary>
+        public const int MaxParallelJobs = 1;
+
+        /// <summary>
+        /// 批量模式同时处理几张图纸（0 = 自动，默认）。
+        ///
+        /// <para>
+        /// <b>当前版本批量固定逐张串行</b>：不管这里是 0、N 还是别的，<see cref="EffectiveJobs"/>
+        /// 都只会返回 1（受 <see cref="MaxParallelJobs"/> = 1 的硬上限约束）。
+        /// 参数本身保留：命令行 <c>--jobs N</c> 照旧能解析，只是不会真的并行，
+        /// 将来把 <see cref="MaxParallelJobs"/> 调大就自动恢复作用。
+        /// </para>
+        ///
+        /// <para>
+        /// 之所以串行：每张图纸在 300 DPI 下位图阶段峰值约 1.5 GB，PDFium 渲染又没有全局锁，
+        /// 12 张并行时 20 张里有 16 张在「渲染」阶段失败。页内并行
+        /// （<see cref="IntraPageParallelism"/>）不受影响，照旧默认开。
         /// </para>
         /// </summary>
         public int Jobs { get; set; }
@@ -929,7 +949,8 @@ namespace CadPartSplitter
         /// 结果是**确定性**的：文件编号、parts_info.json 顺序、日志内容都不变。
         ///
         /// 内存特别紧张（图纸特别大、机器同时跑别的程序）时用 <c>--no-intra-parallel</c> 关掉；
-        /// 批量并行时（<see cref="Jobs"/> &gt; 1）也会自动关掉，避免 CPU / 内存超订。
+        /// 批量真的并行时（<see cref="EffectiveJobs"/> 的返回值 &gt; 1；当前
+        /// <see cref="MaxParallelJobs"/> = 1 → 恒为 1，不会触发）也会自动关掉，避免 CPU / 内存超订。
         /// </summary>
         public bool IntraPageParallelism { get; set; } = true;
 
@@ -953,20 +974,26 @@ namespace CadPartSplitter
 
         /// <summary>
         /// 本次运行实际使用的并行度（见 <see cref="Jobs"/>）：
-        /// 显式给了正数就按它（上限 64）；否则取 <c>min(CPU 核数, 可用内存 / 1.5 GB)</c>，
-        /// 查不到可用内存时退回 <c>min(CPU, 4)</c> —— 宁可慢一点也不要换页。
+        /// 显式给了正数就按它（但仍受 <see cref="MaxParallelJobs"/> = 1 的硬上限约束 → 仍是 1）；
+        /// 否则取 <c>min(CPU 核数, 可用内存 / 1.5 GB, <see cref="MaxParallelJobs"/>)</c>，
+        /// 查不到可用内存时退回 <c>min(CPU 核数, <see cref="MaxParallelJobs"/>)</c>。
+        ///
+        /// <para>
+        /// <b>当前 <see cref="MaxParallelJobs"/> = 1，所以本方法恒定返回 1（批量逐张串行）。</b>
+        /// 公式保留着：把那个常量调大，自动值就重新按 CPU / 内存推算并行度。
+        /// </para>
         /// </summary>
         public int EffectiveJobs()
         {
             int byCpu = Math.Max(1, Environment.ProcessorCount);
 
             if (Jobs > 0)
-                return Math.Max(1, Math.Min(Jobs, 64));
+                return Math.Max(1, Math.Min(Jobs, MaxParallelJobs));
 
             ulong available = SystemMemory.AvailableBytes();
 
             if (available == 0)
-                return Math.Max(1, Math.Min(byCpu, 4));
+                return Math.Max(1, Math.Min(byCpu, MaxParallelJobs));
 
             // 单张图纸的位图阶段峰值（A1 / 300 DPI：原图 209 MB + 灰度 / 二值 / 遮蔽 / 膨胀 / 标签图）
             const ulong PerJobBytes = 1536UL * 1024UL * 1024UL;
@@ -976,7 +1003,7 @@ namespace CadPartSplitter
             if (byMemory < 1)
                 byMemory = 1;
 
-            return Math.Max(1, Math.Min(byCpu, byMemory));
+            return Math.Max(1, Math.Min(Math.Min(byCpu, byMemory), MaxParallelJobs));
         }
 
         /// <summary>

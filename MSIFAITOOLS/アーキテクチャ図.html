@@ -597,7 +597,7 @@ mark{background:#fff3a8;color:inherit;padding:0 2px;border-radius:3px}
         <div class="step-top"><span class="code">②</span><span class="nm">零件分割（可选）</span></div>
         <dl><dt>谁做</dt><dd><code>CadPartSplitterRunner</code> → 子进程 <code>CadPartSplitter.exe</code></dd>
         <dt>产出</dt><dd><code>01_アッセンブリ図_部品機能情報.csv</code> / <code>01_アッセンブリ図_要領図.csv</code> / <code>02_要領図_部品機能情報.csv</code>，以及页目录 <code>&lt;図番&gt;</code> / <code>&lt;図番&gt;_P&lt;页码&gt;</code>（含 <code>parts_info.json</code>）</dd>
-        <dt>缺失</dt><dd>找不到 exe → 跳过，不报错；后续步骤各自因缺文件跳过</dd></dl>
+        <dt>缺失</dt><dd>找不到 exe → 跳过，不报错；后续步骤各自因缺文件跳过。exe 退出码非 0（有图纸失败 / 输入无效 / 启动异常）→ <b>立即停止后续步骤</b>（不跑 ③ 及之后的分解 / CMD / AI 分析），并弹出失败清单（<code>Form1.IsCadSplitFailure</code>）</dd></dl>
       </div>
       <div class="step s3">
         <div class="step-top"><span class="code">③</span><span class="nm">文字 / 版面抽取</span></div>
@@ -1055,7 +1055,7 @@ mark{background:#fff3a8;color:inherit;padding:0 2px;border-radius:3px}
       <table>
         <thead><tr><th style="width:190px">外部对象</th><th style="width:170px">接口方式</th><th style="width:230px">端点 / 位置</th><th style="width:120px">认证</th><th>连不上 / 缺失时</th></tr></thead>
         <tbody>
-          <tr><td><code>CadPartSplitter.exe</code></td><td>子进程</td><td>程序目录（<code>CadSplit</code> 勾选时调用）</td><td>—</td><td>跳过零件分割；S1 / S3 因缺 csv 各自跳过</td></tr>
+          <tr><td><code>CadPartSplitter.exe</code></td><td>子进程</td><td>程序目录（<code>CadSplit</code> 勾选时调用）</td><td>—</td><td>找不到 exe → 跳过零件分割（S1 / S3 因缺 csv 各自跳过）；退出码非 0 → <b>立即停止后续步骤</b>（第 2 步与 CMD / AI 分析都不执行）</td></tr>
           <tr><td>SQLite 工作库</td><td>ADO.NET（System.Data.SQLite）</td><td><code>&lt;PDF 文件夹&gt;\AiAppData\MSIF_Parts.db</code></td><td>—</td><td>该步失败并写日志；文件损坏可删掉重跑</td></tr>
           <tr><td>本机 SQLite 主档</td><td>ADO.NET</td><td>本机程序侧</td><td>—</td><td>部材名 / 部品名候选为空，不影响分析</td></tr>
           <tr><td>SQL Server <code>MSIF</code></td><td>ADO.NET（SQL 认证）</td><td>连接串由【连接设置】保存</td><td>用户名 + 密码</td><td>mapping 同步失败 → 提示，但本机缓存仍生效</td></tr>

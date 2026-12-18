@@ -49,10 +49,12 @@ namespace CadPartSplitter
     ///   · 每张图纸仍各自落到独立子文件夹：<c>&lt;输出根目录&gt;\&lt;图纸名&gt;</c>，
     ///     输出根目录留空时取 <c>&lt;输入文件夹&gt;\AiAppData</c> —— 与单文件的
     ///     <c>&lt;图纸目录&gt;\AiAppData\&lt;图纸名&gt;</c> 完全同构，下游 AI 环节不用区分单张 / 批量；
-    ///   · <b>多张图纸并行处理</b>（<see cref="DetectorOptions.Jobs"/> / <see cref="DetectorOptions.EffectiveJobs"/>）：
-    ///     每张图纸是完全独立的活（自己的 _clean.pdf、自己的 tables / PNG 目录），可以同时跑；
-    ///     并行度取 <c>min(CPU 核数, 可用物理内存 / 1.5 GB)</c> —— 300 DPI 的 A1 图纸单张在位图阶段
-    ///     峰值约 1.5 GB，只看核数会把内存打爆、一旦换页反而更慢。<c>--jobs 1</c> 回到逐张串行；
+    ///   · <b>批量固定逐张串行（单线程）</b>：并行度取自 <see cref="DetectorOptions.EffectiveJobs"/>，
+    ///     而硬上限 <see cref="DetectorOptions.MaxParallelJobs"/> = 1，所以恒为 1 张（<c>--jobs N</c> 也不生效）。
+    ///     之所以关掉批量并行：300 DPI 图纸单张在位图阶段峰值约 1.5 GB、PDFium 渲染没有全局锁，
+    ///     12 张并行时 20 张里有 16 张在「渲染」阶段失败（<c>classify\perf_batch.csv</c>）。
+    ///     并行代码（<c>jobs &gt; 1</c> 走 <see cref="Parallel"/>.For）保留着，调大常量即可恢复；
+    ///     页内并行（<see cref="DetectorOptions.IntraPageParallelism"/>）照旧默认开，串行时不会被自动关掉；
     ///   · 并行时每张图纸用一份独立的 <see cref="DetectorOptions.Clone"/>（各自的
     ///     <see cref="DetectorOptions.OutputDirectory"/> / <see cref="DetectorOptions.LastPerf"/>），
     ///     日志回调共用（行首加 <c>[図番号]</c> 前缀，交错的日志仍能一眼分辨属于哪张图）；
@@ -196,15 +198,17 @@ namespace CadPartSplitter
                 }
             }
 
-            // 并行度：每张图纸是独立任务（各自的输出目录、各自的 _clean.pdf、各自的 tables / PNG），
-            // 所以可以同时跑多张。取 min(CPU 核数, 可用内存 / 单张峰值 1.5 GB)，见 DetectorOptions.EffectiveJobs。
-            // --jobs 1 → 逐张串行（老行为，排查问题时用）；--jobs N → 固定 N 张。
+            // 并行度：当前 MaxParallelJobs = 1 → EffectiveJobs() 恒返回 1，批量逐张串行（单线程）。
+            // 公式（min(CPU 核数, 可用内存 / 单张峰值 1.5 GB, MaxParallelJobs)）与下面的
+            // Parallel.For 分支都保留着：把 MaxParallelJobs 调大就恢复多张并行。
+            // 串行时 jobs == 1 → 页内并行（IntraPageParallelism）不会被自动关掉，照旧默认开。
             int jobs = options.EffectiveJobs();
 
             options.Log(jobs > 1
                 ? "[INFO] 并行处理  ：" + jobs + " 张图纸同时处理（CPU " + Environment.ProcessorCount
-                  + " 核；--jobs N 可调，--jobs 1 串行）"
-                : "[INFO] 并行处理  ：逐张串行（--jobs 0 自动 / --jobs N 并行）");
+                  + " 核；上限 " + DetectorOptions.MaxParallelJobs + " 张）"
+                : "[INFO] 并行处理  ：逐张串行（批量固定单线程，MaxParallelJobs = "
+                  + DetectorOptions.MaxParallelJobs + "；页内并行照旧）");
 
             var results = new BatchItemResult[files.Count];
             var totalWatch = Stopwatch.StartNew();

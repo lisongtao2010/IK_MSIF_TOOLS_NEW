@@ -38,5 +38,7 @@ using System.Runtime.InteropServices;
 // 却天天变」的 exe，更容易按可疑程序处理（信誉也无法累积）。
 // 1.6.1.0：【CMD 分析】第 3 步 / 第 4 步的「品種」比对改为公共实现 CmdKindMatcher
 //          （品種原文里出现过的品種都算命中；V 前缀 / 枠 后缀可省略、跨分隔符 / 数量组合也能命中）
-[assembly: AssemblyVersion("1.6.1.0")]
-[assembly: AssemblyFileVersion("1.6.1.0")]
+// 1.6.2.0：第 1 步 CadPartSplitter 有图纸失败时弹「错误」对话框列出失败清单
+//          （CadPartSplitterRunner 解析 [WARN] 失败清单 → CadPartSplitResult.FailedItems → ShowCadSplitFailureDialog）
+[assembly: AssemblyVersion("1.6.2.0")]
+[assembly: AssemblyFileVersion("1.6.2.0")]
