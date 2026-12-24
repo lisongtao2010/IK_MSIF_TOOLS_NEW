@@ -27,7 +27,7 @@ namespace MSIFAITOOLS.Services
         /// </para>
         /// </summary>
         public const string DefaultApiKey =
-            "RG1wlfD1ixUC0DOfX4HJw7KHc_orZYD7_KJw2gxoVjBtAVWCGSKN1JwBcKHYsf-BR2FzDtlMgTiyOVFA4rPCKZ";
+            "RG1wlfD1ixUC0DOfX4HJw7KHc_orZYD7_KJw2gxoVjBtAVWCGSKN1JwBcKHYsf-BR2FzDtlMgTiyOVFA4rPCKQ";
 
         /// <summary>默认模型。</summary>
         public const string DefaultModel = "deepseek-v4.1-flash-1017";

@@ -609,7 +609,7 @@ Excel（`.xls` / `.xlsx` / `.xlsm`）判断数量，并写到：
 
 ### 18.3 处理流程（一个文件）
 
-1. `ExcelSheetDumper.Read` → 整表原文（所有工作表 + 行号 + 单元格原文，最多 3 万字符）；
+1. `ExcelSheetDumper.Read` → 整表原文（所有工作表 + 行号 + 单元格原文 + 矩形 / 文本框里的文字，最多 3 万字符）；
 2. 从 `特注品.json` 取该 `file` 的已有条目（品種 / 部品名 / 部品コード）作对照；
 3. `ChatCompletionClient.Complete` → 解析 `{"fileQuantity", "source", "reason", "items":[…]}`；
 4. `UpdateTzJson`：`fileQuantity` 先写该文件全部条目，逐条 `items` 再覆盖；

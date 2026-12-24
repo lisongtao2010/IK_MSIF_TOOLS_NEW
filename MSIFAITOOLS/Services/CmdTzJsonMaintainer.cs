@@ -46,6 +46,12 @@ namespace MSIFAITOOLS.Services
         /// <summary>AI 给了、但和已有条目重复（品種 + 部品名 + 枠区分 + 部品コード + 追加対応特注寸法 相同）而没写的条数。</summary>
         public int SkippedDuplicateCount { get; set; }
 
+        /// <summary>
+        /// 补了「追加対応特注寸法」的已有条目数：条目已经在 json 里、但这一列是空的，
+        /// 本次由 AI 从整表原文（矩形 / 文本框里的说明，例如 <c>H≧2426特注寸法時は…</c>）读到值后补上。
+        /// </summary>
+        public int UpdatedRowCount { get; set; }
+
         /// <summary>维护前 特注品.json 里已有的条目数。</summary>
         public int ExistingRowCount { get; set; }
 
@@ -80,7 +86,7 @@ namespace MSIFAITOOLS.Services
     ///
     /// <para>
     /// 遍历 PDF 文件夹里文件名第 5 位是 <c>Z</c>（特注品）的 Excel，把<b>整份文件的表格原文</b>
-    /// （所有工作表 + 行号 + 单元格原文，见 <see cref="ExcelSheetDumper"/>）交给 AI，
+    /// （所有工作表 + 行号 + 单元格原文 + <b>矩形 / 文本框里的文字</b>，见 <see cref="ExcelSheetDumper"/>）交给 AI，
     /// <b>由 AI 自己认出部品表并判断哪些条目需要追加到 <c>classify\特注品.json</c></b>；
     /// AI 说「不用追加」的文件不动 json，说「要追加」的按 AI 给出的条目写入。
     /// </para>
@@ -91,6 +97,16 @@ namespace MSIFAITOOLS.Services
     ///   · 一条都没有（json 里还不包含这个文件）→ 才读 Excel、让 AI 读取并<b>补足</b> json；
     ///   · 已经有明细 → 这个文件<b>不读 Excel、不送 AI</b>，直接跳过（日志里写「跳过：已在 json 里」）。
     /// 这样重跑【CMD 分析】时不会对同一份 Excel 反复调用 AI（成本 / 时间都会浪费在重复判定上）。
+    /// </para>
+    ///
+    /// <para>
+    /// <b>补字段（已有条目缺「追加対応特注寸法」时）</b>：已有明细里这一列还是空的
+    /// （典型：<c>CadPartSplitter</c> 按单元格规则写出的 <c>source=adaptive</c> 条目，
+    /// 矩形里的「H≧2426特注寸法時は、下表に示す部品セットを１個追加すること」它读不到）→
+    /// 这个文件<b>仍然读 Excel 送 AI</b>，提示词里告诉 AI「这些条目只缺特注寸法」，
+    /// AI 从整表原文（含矩形 / 文本框的说明）读到值后，按
+    /// 品種 + 部品名 + 枠区分 + 部品コード 匹配已有条目、<b>只补空值</b>（见 <see cref="TryPatchSpecialSize"/>）。
+    /// 已有值不覆盖；补字段也算「有变化」，会写回 json。
     /// </para>
     ///
     /// <para>
@@ -132,8 +148,11 @@ namespace MSIFAITOOLS.Services
     /// <b>安全约定</b>：
     /// <list type="bullet">
     ///   <item><c>特注品.json</c> 里已经有这个文件的条目时，这个文件<b>不读 Excel、不送 AI</b>
-    ///         （= 只补 json 里还没有的文件；见 <see cref="CountExistingForFile"/>）；</item>
-    ///   <item>能在规则解析结果里对上的条目，字段一律用<b>部品表原文</b>（AI 只决定「哪一行要追加」）；</item>
+    ///         （= 只补 json 里还没有的文件；见 <see cref="CountExistingForFile"/>）。
+    ///         例外：已有条目里「追加対応特注寸法」还是空的 → 走补字段模式
+    ///         （见 <see cref="CountExistingWithoutSpecialSizeForFile"/>）；</item>
+    ///   <item>能在规则解析结果里对上的条目，字段一律用<b>部品表原文</b>（AI 只决定「哪一行要追加」）；
+    ///         只有「追加対応特注寸法」在原文里是空的、AI 从矩形 / 文本框的说明里读到值时才用 AI 的值补空；</item>
     ///   <item>规则没解析出来的条目（Excel 排版认不出），字段用 <b>AI 从整表原文里读到的原文</b>，
     ///         并且至少要给出「部品名」或「部品コード」，全空的条目丢弃；</item>
     ///   <item>和已有条目重复（品種 + 部品名 + 枠区分 + 部品コード + 追加対応特注寸法 <b>全同</b>）的条目<b>不重复写</b>；
@@ -417,6 +436,7 @@ namespace MSIFAITOOLS.Services
             }
 
             int addedTotal = 0;
+            int updatedTotal = 0;
 
             foreach (string file in files)
             {
@@ -430,7 +450,13 @@ namespace MSIFAITOOLS.Services
                 //   已经登记过的文件再送 AI 也只会被去重逻辑挡掉，白花时间和 token）
                 int existingForThisFile = CountExistingForFile(items, fileName);
 
-                if (existingForThisFile > 0)
+                // 例外：已有条目里「追加対応特注寸法」还是空的（例：CadPartSplitter 按单元格规则
+                // 写出的 source=adaptive 条目，矩形里的「H≧2426特注寸法時は…」它读不到）→
+                // 仍然读 Excel 送 AI，让 AI 从整表原文（含形状文字）把空字段补上。
+                int missingSpecialSize = CountExistingWithoutSpecialSizeForFile(items, fileName);
+                bool patchMode = existingForThisFile > 0 && missingSpecialSize > 0;
+
+                if (existingForThisFile > 0 && !patchMode)
                 {
                     result.ExistingFileSkippedCount++;
                     result.ExistingFileRowCount += existingForThisFile;
@@ -440,6 +466,14 @@ namespace MSIFAITOOLS.Services
                         fileName, TzJsonFileName, existingForThisFile));
 
                     continue;
+                }
+
+                if (patchMode)
+                {
+                    PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
+                        "  补字段：{0} 已在 {1} 里（{2} 条明细，其中 {3} 条缺 追加対応特注寸法）" +
+                        "→ 读 Excel，让 AI 从矩形 / 文本框的说明里补",
+                        fileName, TzJsonFileName, existingForThisFile, missingSpecialSize));
                 }
 
                 // 进度直接写日志：result.Notes 要等整个方法返回才统一输出，
@@ -517,7 +551,7 @@ namespace MSIFAITOOLS.Services
 
                     reply = client.Complete(prompts.SystemPrompt,
                         BuildUserPrompt(prompts.UserTemplate, drawingNo, rows, existingForFile,
-                            createMode, dump.Text));
+                            createMode, patchMode, dump.Text));
                 }
                 catch (Exception ex)
                 {
@@ -584,6 +618,7 @@ namespace MSIFAITOOLS.Services
 
                 int added = 0;
                 int skipped = 0;
+                int updated = 0;
 
                 foreach (TzRow row in accepted)
                 {
@@ -596,6 +631,16 @@ namespace MSIFAITOOLS.Services
                         continue;
                     }
 
+                    // 补字段：同一部品（品種 + 部品名 + 枠区分 + 部品コード 相同）已经在 json 里、
+                    // 且它的 追加対応特注寸法 是空的 → 把 AI 从矩形 / 文本框说明里读到的值补进去
+                    if (!string.IsNullOrEmpty(row.SpecialSize) &&
+                        TryPatchSpecialSize(items, fileName, row))
+                    {
+                        existingKeys[key] = true;
+                        updated++;
+                        continue;
+                    }
+
                     existingKeys[key] = true;
                     items.Add(BuildJsonEntry(row, fileName));
                     added++;
@@ -603,16 +648,25 @@ namespace MSIFAITOOLS.Services
 
                 result.SkippedDuplicateCount += skipped;
 
-                if (added > 0)
+                if (added > 0 || updated > 0)
                 {
-                    result.AiAddedFileCount++;
+                    if (added > 0)
+                    {
+                        result.AiAddedFileCount++;
+                    }
+
                     addedTotal += added;
+                    updatedTotal += updated;
+
                     AddNote(result.Notes, string.Format(
                         fallbackUsed ? "{0}：作成名兜底 → 部品表原样 {1} 条{2}{3}" :
-                        createMode ? "{0}：作成名 → AI 列出 {1} 条{2}{3}" : "{0}：AI 判定追加 {1} 条{2}{3}",
+                        createMode ? "{0}：作成名 → AI 列出 {1} 条{2}{3}" :
+                        updated > 0 ? "{0}：AI 判定追加 {1} 条，补 追加対応特注寸法 {4} 条{2}{3}" :
+                        "{0}：AI 判定追加 {1} 条{2}{3}",
                         fileName, added,
                         skipped > 0 ? "（重复跳过 " + skipped + " 条）" : string.Empty,
-                        reason.Length == 0 ? string.Empty : "：" + reason));
+                        reason.Length == 0 ? string.Empty : "：" + reason,
+                        updated));
                 }
                 else
                 {
@@ -624,8 +678,9 @@ namespace MSIFAITOOLS.Services
             }
 
             result.AddedRowCount = addedTotal;
+            result.UpdatedRowCount = updatedTotal;
 
-            if (addedTotal == 0)
+            if (addedTotal == 0 && updatedTotal == 0)
             {
                 AddNote(result.Notes, createMode
                     ? TzJsonFileName + " 还不存在，AI 也没给出可用的条目 → 本次没有作成（文件仍未创建）"
@@ -659,6 +714,12 @@ namespace MSIFAITOOLS.Services
                     // 原来没有这个文件：这一写就是「作成」
                     result.JsonCreated = true;
                     AddNote(result.Notes, TzJsonFileName + " 不存在 → 本次新建完成（" + addedTotal + " 条）");
+                }
+
+                if (updatedTotal > 0)
+                {
+                    AddNote(result.Notes, TzJsonFileName + " 补 追加対応特注寸法 " + updatedTotal +
+                        " 条（原值为空，由 AI 从矩形 / 文本框的说明里补上）");
                 }
             }
             catch (Exception ex)
@@ -1247,6 +1308,116 @@ namespace MSIFAITOOLS.Services
             return count;
         }
 
+        /// <summary>
+        /// 数一下 <c>特注品.json</c> 里同一份 Excel 已有条目中「追加対応特注寸法」为空的条数。
+        /// <para>
+        /// 大于 0 = 这个文件虽然登记过，但特注寸法还没补（例：<c>CadPartSplitter</c> 按单元格规则
+        /// 写出的 <c>source=adaptive</c> 条目，矩形里的「H≧2426特注寸法時は…」它读不到）→
+        /// 第 0 步仍然要读 Excel 送 AI，把这些空字段补上（见 <see cref="TryPatchSpecialSize"/>）。
+        /// </para>
+        /// </summary>
+        private static int CountExistingWithoutSpecialSizeForFile(IEnumerable items, string fileName)
+        {
+            if (items == null || string.IsNullOrEmpty(fileName))
+            {
+                return 0;
+            }
+
+            int count = 0;
+
+            foreach (object item in items)
+            {
+                Dictionary<string, object> map = item as Dictionary<string, object>;
+
+                if (map == null)
+                {
+                    continue;
+                }
+
+                if (!string.Equals(ReadRawText(map, FileKey), fileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (ReadText(map, FieldKeys[4]).Length == 0)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// 把一条明细的「追加対応特注寸法」补到 json 里同一部品的已有条目上：
+        /// 品種 + 部品名 + 枠区分 + 部品コード 全部相同、且原来的 追加対応特注寸法 是空的才补
+        /// （已有值不覆盖；找不到匹配的条目返回 <c>false</c>，由调用方按新增条目处理）。
+        /// </summary>
+        private static bool TryPatchSpecialSize(IEnumerable items, string fileName, TzRow row)
+        {
+            if (items == null || row == null || string.IsNullOrEmpty(row.SpecialSize))
+            {
+                return false;
+            }
+
+            foreach (object item in items)
+            {
+                Dictionary<string, object> map = item as Dictionary<string, object>;
+
+                if (map == null)
+                {
+                    continue;
+                }
+
+                if (!string.Equals(ReadRawText(map, FileKey), fileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!EqualsKey(ReadText(map, FieldKeys[0]), row.Variety) ||
+                    !EqualsKey(ReadText(map, FieldKeys[1]), row.PartName) ||
+                    !EqualsKey(ReadText(map, FieldKeys[2]), row.FrameKind) ||
+                    !PartCodeMatches(ReadText(map, FieldKeys[3]), row.PartCode))
+                {
+                    continue;
+                }
+
+                if (ReadText(map, FieldKeys[4]).Length > 0)
+                {
+                    continue;
+                }
+
+                map[FieldKeys[4]] = row.SpecialSize;
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 部品コード 是否同一件：先按 <see cref="EqualsKey"/> 全等；不相等时允许
+        /// 「json 里的写法是部品表原文的前缀」——json 条目可能去掉了注记
+        /// （例：json 里是 <c>MZC□338</c>，部品表原文是 <c>MZC□338（注２）</c>）。
+        /// </summary>
+        private static bool PartCodeMatches(string existingCode, string rowCode)
+        {
+            string left = NormalizeKey(existingCode);
+            string right = NormalizeKey(rowCode);
+
+            if (left.Length == 0 || right.Length == 0)
+            {
+                return left.Length == 0 && right.Length == 0;
+            }
+
+            if (string.Equals(left, right, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            return right.Length > left.Length && right.StartsWith(left, StringComparison.Ordinal);
+        }
+
         /// <summary>收集 特注品.json 里同一份 Excel 已经登记的条目（给 AI 参考，避免重复）。</summary>
         private static List<string> CollectExistingForFile(IEnumerable items, string fileName)
         {
@@ -1266,8 +1437,11 @@ namespace MSIFAITOOLS.Services
                     continue;
                 }
 
-                list.Add(string.Format("{0} / {1} / {2}", ReadText(map, FieldKeys[0]),
-                    ReadText(map, FieldKeys[1]), ReadText(map, FieldKeys[3])));
+                string specialSize = ReadText(map, FieldKeys[4]);
+
+                list.Add(string.Format("{0} / {1} / {2} / {3}", ReadText(map, FieldKeys[0]),
+                    ReadText(map, FieldKeys[1]), ReadText(map, FieldKeys[3]),
+                    specialSize.Length == 0 ? "（追加対応特注寸法：空，需要补）" : specialSize));
             }
 
             if (list.Count > MaxRowsForPrompt)
@@ -1322,6 +1496,15 @@ namespace MSIFAITOOLS.Services
 
                 if (matched != null)
                 {
+                    // 部品表原文里没有特注寸法、AI 从矩形 / 文本框的说明里读到时用 AI 的值
+                    // （只补空值，不覆盖原文里已经写着的寸法）
+                    string aiSpecialSize = ReadText(map, FieldKeys[4]);
+
+                    if (aiSpecialSize.Length > 0 && string.IsNullOrEmpty(matched.SpecialSize))
+                    {
+                        matched.SpecialSize = aiSpecialSize;
+                    }
+
                     if (!accepted.Contains(matched))
                     {
                         accepted.Add(matched);
@@ -1527,12 +1710,16 @@ namespace MSIFAITOOLS.Services
         /// <param name="createMode">
         /// <c>true</c> = 还没有 特注品.json，按「作成名」告诉 AI：这是新文件，把特注品条目全部列出。
         /// </param>
+        /// <param name="patchMode">
+        /// <c>true</c> = 这个文件已经在 json 里、但有些条目的「追加対応特注寸法」是空的：
+        /// 告诉 AI 从整表原文（矩形 / 文本框里的说明）把这些字段补全。
+        /// </param>
         /// <param name="excelDump">
-        /// 整表原文（<see cref="ExcelSheetDumper"/> 导出：工作表名 + 行号 + 单元格原文）。
+        /// 整表原文（<see cref="ExcelSheetDumper"/> 导出：工作表名 + 行号 + 单元格原文 + 形状文字）。
         /// <b>这才是 AI 认部品表的主要依据</b>——现场排版千差万别，规则解析结果经常是空的。
         /// </param>
         private static string BuildUserPrompt(string template, string drawingNo, IList<TzRow> rows,
-            IList<string> existing, bool createMode, string excelDump)
+            IList<string> existing, bool createMode, bool patchMode, string excelDump)
         {
             StringBuilder table = new StringBuilder();
 
@@ -1585,9 +1772,25 @@ namespace MSIFAITOOLS.Services
             prompt = prompt.Replace("{{EXCEL_DUMP}}", string.IsNullOrEmpty(excelDump)
                 ? "（整表没有读到任何文字）"
                 : excelDump);
-            prompt = prompt.Replace("{{JSON_STATE}}", createMode
-                ? "还没有 特注品.json（作成名）：这是一份新文件，请把这份部品表里所有属于特注品的条目全部列出来。"
-                : "特注品.json 已存在：只列出还需要追加的条目，上面列出的「已经有的条目」不要重复给。");
+            string jsonState;
+
+            if (createMode)
+            {
+                jsonState = "还没有 特注品.json（作成名）：这是一份新文件，请把这份部品表里所有属于特注品的条目全部列出来。";
+            }
+            else if (patchMode)
+            {
+                jsonState = "特注品.json 已存在，但这份文件的条目里有一部分「追加対応特注寸法」还是空的：" +
+                    "请根据整表原文（特别是矩形 / 文本框里的说明，例如「H≧2426特注寸法時は、…部品セットを１個追加すること」）" +
+                    "判断这些条目的 追加対応特注寸法，并把补全后的条目一起输出" +
+                    "（同一部品的特注寸法不同时各给一条；追加対応特注寸法 已经非空的条目不要重复给）。";
+            }
+            else
+            {
+                jsonState = "特注品.json 已存在：只列出还需要追加的条目，上面列出的「已经有的条目」不要重复给。";
+            }
+
+            prompt = prompt.Replace("{{JSON_STATE}}", jsonState);
 
             // 旧版提示语里没有 {{EXCEL_DUMP}} 时，把整表原文附在最后：
             // 否则 AI 只能看到规则解析结果，规则认不出部品表时等于什么都没看到

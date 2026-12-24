@@ -23,6 +23,9 @@
 | UglyToad.PdfPig（NuGet `PdfPig`） | 0.1.16 | Apache-2.0 | UglyToad（Eliot Jones）<br>https://github.com/UglyToad/PdfPig | `UglyToad.PdfPig*.dll`（7 个） |
 | System.Data.SQLite.Core | 1.0.119 | SQLite 内核：Public Domain（作者声明放弃版权）；托管层同上 | SQLite Consortium / D. Richard Hipp<br>https://system.data.sqlite.org | `System.Data.SQLite.dll`、`x64\SQLite.Interop.dll` |
 | ExcelDataReader | 3.6.0 | MIT | https://github.com/ExcelDataReader/ExcelDataReader | `ExcelDataReader.dll` |
+| NPOI | 2.6.2 | Apache-2.0 | Nissl Lab / NPOI Contributors<br>https://github.com/nissl-lab/npoi | `NPOI.Core.dll`、`NPOI.OOXML.dll`、`NPOI.OpenXml4Net.dll`、`NPOI.OpenXmlFormats.dll` |
+| SixLabors.Fonts / SixLabors.ImageSharp（NPOI 的依赖） | 1.0.x / 2.1.x | Apache-2.0 | Six Labors<br>https://github.com/SixLabors | `SixLabors.Fonts.dll`、`SixLabors.ImageSharp.dll` |
+| BouncyCastle.Cryptography / SharpZipLib / MathNet.Numerics / Enums.NET / Microsoft.IO.RecyclableMemoryStream / System.Configuration.ConfigurationManager / System.Security.Cryptography.Xml（NPOI 的依赖） | — | MIT | 各自作者（见 NuGet 包页面） | `BouncyCastle.Cryptography.dll`、`ICSharpCode.SharpZipLib.dll`、`MathNet.Numerics.dll`、`Enums.NET.dll`、`Microsoft.IO.RecyclableMemoryStream.dll`、`System.Configuration.ConfigurationManager.dll`、`System.Security.Cryptography.Xml.dll` |
 
 ### 1.2 子程序 `CadPartSplitter\CadPartSplitter.exe`
 

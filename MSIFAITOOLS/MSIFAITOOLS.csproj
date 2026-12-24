@@ -386,6 +386,14 @@
       如将来又要用 OpenCvSharp，请把 PackageReference 加回来，并同步更新本节注释。
     -->
     <PackageReference Include="ExcelDataReader" Version="3.6.0" />
+    <!--
+      NPOI：ExcelSheetDumper 读「矩形 / 文本框（形状）里的文字」用。
+      ExcelDataReader 只读单元格，读不到形状；现场特注品 Excel 常把
+      「H≧2426特注寸法時は、下表に示す部品セットを１個追加すること」这类说明写在矩形里，
+      只读单元格的话 AI 完全看不到，特注寸法就登不进 特注品.json（I400Z10006.xls 就是这样）。
+      只用来读形状文字（.xls 的 HSSF / .xlsx 的 XSSF），不写 Excel 文件。
+    -->
+    <PackageReference Include="NPOI" Version="2.6.2" />
   </ItemGroup>
   <ItemGroup>
     <!-- 部材部品\部材部品.csv 已作为 None + CopyToOutputDirectory 引入（见上），
