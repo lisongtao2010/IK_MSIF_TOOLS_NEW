@@ -50,6 +50,19 @@ namespace MSIFAITOOLS
         /// </summary>
         private bool _allStepsRunning;
 
+        /// <summary>
+        /// 上一次自动读取过寄存信息的「PDF 文件夹」路径（见 <see cref="TryAutoReadExistingResult"/>）。
+        /// 同一文件夹不重复读取 / 不重复写日志；重新分解成功后改成该文件夹（结果已是最新，无需再读）。
+        /// </summary>
+        private string _autoReadFolder;
+
+        /// <summary>
+        /// 「PDF 文件夹」输入后的防抖计时器（见 <see cref="TxtFolder_TextChanged"/>）：
+        /// 手动输入 / 粘贴 / 点【选择】后<b>马上</b>准备读取寄存信息，但等输入停止一小会儿再扫目录，
+        /// 避免逐字输入时反复枚举 PDF（网络路径尤其慢）。
+        /// </summary>
+        private readonly Timer _autoReadDebounce = new Timer();
+
         /// <summary>PDF 预览窗口（非模态，选中分类列表行时复用同一个窗口）。</summary>
         private PdfPreviewForm _previewForm;
 
@@ -139,6 +152,13 @@ namespace MSIFAITOOLS
             tabMain.MouseDown += TabMain_MouseDown;
             tabMain.MouseUp += TabMain_MouseUp;
             pnlContent.SizeChanged += PnlContent_SizeChanged;
+
+            // 「PDF 文件夹」路径一变（手动输入 / 粘贴 / 点【选择】选中）就自动读取现有的分解结果（寄存信息）：
+            // 该文件夹的 xy / table / plu txt 已齐全时直接还原到画面（不弹框、不重新分解，见 TryAutoReadExistingResult），
+            // 不用等输入框失去焦点；输入过程中的逐字变化由 _autoReadDebounce 防抖
+            _autoReadDebounce.Interval = 250;
+            _autoReadDebounce.Tick += AutoReadDebounce_Tick;
+            txtFolder.TextChanged += TxtFolder_TextChanged;
         }
 
         /// <summary>
@@ -293,14 +313,38 @@ namespace MSIFAITOOLS
                     return;
                 }
 
-                txtFolder.Text = fbd.SelectedPath;
-
                 int count = CountPdfFiles(fbd.SelectedPath);
                 UpdatePdfCountLabel(count);
                 SetStatus("已选择文件夹（PDF " + count + " 个）", Color.FromArgb(21, 101, 192));
                 AppendLog("选择目录：" + fbd.SelectedPath, Color.FromArgb(180, 180, 180));
                 AppendLog("目录内 PDF 数量：" + count + " 个", Color.FromArgb(180, 180, 180));
+
+                // 赋值会触发 txtFolder.TextChanged → 防抖后自动读取这个文件夹的分解结果（寄存信息）：
+                // 读到时状态栏 / 日志会接着显示「已读取现有分解结果」（不弹框、不重新分解），
+                // 所以放在最后赋值，让日志顺序是「选择目录 → 数量 → 已自动读取…」
+                txtFolder.Text = fbd.SelectedPath;
             }
+        }
+
+        /// <summary>
+        /// 「PDF 文件夹」路径变化（手动输入 / 粘贴 / 点【选择】选中）后<b>立即</b>准备自动读取现有的分解结果（寄存信息）：
+        /// 重启防抖计时器（<see cref="_autoReadDebounce"/>，250ms）—— 输入停下来就交给
+        /// <see cref="TryAutoReadExistingResult"/>，该文件夹的 xy / table / plu txt 齐全时直接还原到画面
+        /// （不弹框、不重新分解），不用等输入框失去焦点。
+        /// </summary>
+        private void TxtFolder_TextChanged(object sender, EventArgs e)
+        {
+            _autoReadDebounce.Stop();
+            _autoReadDebounce.Start();
+        }
+
+        /// <summary>
+        /// 「PDF 文件夹」输入停止后的防抖回调：真正去读取寄存信息（见 <see cref="TryAutoReadExistingResult"/>）。
+        /// </summary>
+        private void AutoReadDebounce_Tick(object sender, EventArgs e)
+        {
+            _autoReadDebounce.Stop();
+            TryAutoReadExistingResult(txtFolder.Text);
         }
 
         /// <summary>
@@ -880,7 +924,8 @@ namespace MSIFAITOOLS
         /// </summary>
         private async void BtnStart_Click(object sender, EventArgs e)
         {
-            // 单独执行：「是否重新分解」选「否」= 读入现有的分解结果（寄存信息），方便接着单独跑 CMD / AI 分析
+            // 单独执行：总是重新分解（现有的分解结果（寄存信息）已在路径输入 / 选择后自动读取到画面，
+            // 见 TryAutoReadExistingResult）
             await RunSplitAsync(true);
         }
 
@@ -891,13 +936,6 @@ namespace MSIFAITOOLS
         {
             /// <summary>分解成功（本次确实执行了分解，结果已刷新）。</summary>
             Success,
-
-            /// <summary>
-            /// 「是否重新分解」选「否」：<b>没有</b>重新分解，只读取了现有的分解结果（寄存信息）。
-            /// 【一括执行】遇到这个结果就<b>直接结束</b>，不再跑【CMD 分析】/【AI 分析】；
-            /// 单独点【开始分解】时用户自己接着点需要的步骤。
-            /// </summary>
-            ExistingResultRead,
 
             /// <summary>
             /// 前置检查不通过 / 执行异常 / 分解失败 /
@@ -914,12 +952,9 @@ namespace MSIFAITOOLS
         /// 由一括执行最后统一提示，避免连跑三个按钮时要连点三次 OK。
         /// </para>
         /// <para>
-        /// 已存在全部分解结果时会询问「是否重新分解」：
-        /// 「是」= 重新分解并覆盖现有结果；
-        /// 「否」= 不再分解，只读取现有的分解结果（寄存信息）后<b>结束本步骤</b>
-        /// （返回 <see cref="SplitRunOutcome.ExistingResultRead"/>）——
-        /// 【一括执行】遇到它就结束，不再跑【CMD 分析】/【AI 分析】；
-        /// 单独点【开始分解】时只把结果还原到画面上，用户自己接着点需要的步骤。
+        /// <b>总是重新分解</b>（覆盖现有结果），不再询问「是否重新分解」：
+        /// 已有的分解结果（寄存信息）在「PDF 文件夹」路径输入 / 选择后
+        /// 由 <see cref="TryAutoReadExistingResult"/> 自动读取到画面。
         /// </para>
         /// <para>
         /// 第 1 步（CadPartSplitter 零件分割）<b>失败时立即停止</b>：不再执行第 2 步（本工具的
@@ -930,8 +965,7 @@ namespace MSIFAITOOLS
         /// </summary>
         /// <param name="showCompletionDialog">是否弹出结束 / 失败对话框。</param>
         /// <returns>
-        /// 真正分解成功返回 <c>Success</c>；
-        /// 用户选择「否」（只读取寄存信息、没有分解）返回 <see cref="SplitRunOutcome.ExistingResultRead"/>；
+        /// 分解成功返回 <c>Success</c>；
         /// 前置检查失败 / 执行异常 / 分解失败返回 <c>Failed</c>。
         /// </returns>
         private async Task<SplitRunOutcome> RunSplitAsync(bool showCompletionDialog)
@@ -975,34 +1009,9 @@ namespace MSIFAITOOLS
 
             UpdatePdfCountLabel(pdfFiles.Length);
 
-            // 已存在全部分解结果时，先询问是否重新分解（开发调试时避免每次都重新解析 PDF）
-            if (PdfSplitService.CountCompletedOutputs(folder, pdfFiles, null) == pdfFiles.Length)
-            {
-                // 「否」= 不重新分解，只读取现有的分解结果（寄存信息），本步骤随即结束：
-                // 一括执行到此为止（不跑【CMD 分析】/【AI 分析】）；单独点【开始分解】时只把结果还原到画面。
-                DialogResult answer = ShowMessage(
-                    showCompletionDialog
-                        ? UiText.F("该文件夹中已存在全部分解结果（{0} 个 PDF 的 xy / table / plu txt 文件齐全）。\n\n" +
-                                   "是否重新分解？\n\n" +
-                                   "「是」= 重新分解并覆盖现有结果\n" +
-                                   "「否」= 直接读取现有分解结果（可接着点击【AI 分析】/【CMD 分析】）", pdfFiles.Length)
-                        : UiText.F("该文件夹中已存在全部分解结果（{0} 个 PDF 的 xy / table / plu txt 文件齐全）。\n\n" +
-                                   "是否重新分解？\n\n" +
-                                   "「是」= 重新分解并覆盖现有结果\n" +
-                                   "「否」= 不重新分解，只读取现有的分解结果（寄存信息）；本次【一括执行】到此结束（不执行【CMD 分析】/【AI 分析】）",
-                            pdfFiles.Length),
-                    "确认", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                    MessageBoxDefaultButton.Button2);
-
-                if (answer != DialogResult.Yes)
-                {
-                    // 读取「寄存信息」= 已经在输出目录里的分解结果 + 分类清单。
-                    // 这里不算「分解成功」（本次没有分解）：一括执行据此直接结束，不再跑【CMD 分析】/【AI 分析】。
-                    UseExistingSplitResult(folder, pdfFiles, !showCompletionDialog);
-                    return SplitRunOutcome.ExistingResultRead;
-                }
-            }
-
+            // 不再询问「是否重新分解」：【一括执行】/【开始分解】总是重新分解并覆盖现有结果。
+            // 已有的分解结果（寄存信息）在「PDF 文件夹」路径输入 / 选择后就已经自动读取到画面
+            // （见 TryAutoReadExistingResult），点按钮时不需要再问一次。
             // 先复位进度条（连续模式），再切换到运行态（跑马灯）
             progressBar.Style = ProgressBarStyle.Continuous;
             progressBar.Value = 0;
@@ -1095,6 +1104,9 @@ namespace MSIFAITOOLS
             string outputDir = result.OutputDirectory;
             _lastOutputDir = outputDir;
 
+            // 分解结果已是最新：记下这个文件夹，之后「PDF 文件夹」路径再变化时不再自动读取寄存信息
+            _autoReadFolder = folder;
+
             // 分类结果：分解后由 PdfSplitService 读取 classify\PdfInfoList.txt，
             // 清单里没有的 PDF 记为未知，在【分类结果】页标黄提示（需在上游工具的分类清单里补充）
             _classifyDirectory = result.ClassifyDirectory;
@@ -1175,19 +1187,18 @@ namespace MSIFAITOOLS
 
 
         /// <summary>
-        /// 读取已有的分解结果（寄存信息，用户对「是否重新分解」选择「否」时调用）：
-        /// 不重新分解，只把输出目录与分类列表还原到画面，<b>不会再跑任何分析</b> ——
-        /// 一括执行到此结束（【CMD 分析】/【AI 分析】都不执行），
-        /// 单独点【开始分解】时用户也可以自己接着执行【CMD 分析】/【AI 分析】。
+        /// 把已有的分解结果（寄存信息）读取到画面：
+        /// 不重新分解，只把输出目录与分类列表还原到画面（供【CMD 分析】/【AI 分析】直接使用），
+        /// <b>不跑任何分析</b>。
+        /// <para>
+        /// 调用时机：用户在「PDF 文件夹」里输入 / 选择路径后（见 <see cref="TryAutoReadExistingResult"/>），
+        /// 该文件夹的输出目录里 xy / table / plu txt 已齐全时自动调用 —— 不弹任何询问框。
+        /// 点【开始分解】/【一括执行】总是重新分解并覆盖现有结果，不再询问「是否重新分解」。
+        /// </para>
         /// </summary>
         /// <param name="folder">PDF 所在文件夹。</param>
         /// <param name="pdfFiles">该文件夹中的 PDF 文件名（含扩展名）。</param>
-        /// <param name="batchRun">
-        /// 是否为一括执行（只影响日志 / 状态栏的措辞）：
-        /// <c>true</c> = 一括执行中选了「否」，读完即结束，后面的步骤不跑；
-        /// <c>false</c> = 单独点【开始分解】时用，读完后由用户自己点需要的步骤。
-        /// </param>
-        private void UseExistingSplitResult(string folder, string[] pdfFiles, bool batchRun)
+        private void UseExistingSplitResult(string folder, string[] pdfFiles)
         {
             string outputRoot = PdfSplitService.GetOutputRoot(folder);
             string classifyDir = PdfSplitService.GetClassifyDirectory(outputRoot);
@@ -1203,15 +1214,11 @@ namespace MSIFAITOOLS
 
             PopulateClassification(items);
 
+            // 未分类数量：只在日志里提示；自动读取不抢焦点，不切换标签页（用户想看时自己点【分类结果】）
             int unknownCount = PdfClassifier.Count(items, PdfCategory.Unknown);
 
-            if (unknownCount > 0)
-            {
-                tabMain.SelectedTab = tabPageClassify;
-            }
-
             AppendLog("--------------------------------------------------", Color.FromArgb(90, 90, 90));
-            AppendLog("已跳过重新分解：直接使用现有分解结果（" + pdfFiles.Length + " 个 PDF）",
+            AppendLog("已自动读取现有分解结果（寄存信息）：" + pdfFiles.Length + " 个 PDF",
                 Color.FromArgb(150, 220, 150));
             AppendLog("输出根目录：" + outputRoot, Color.FromArgb(180, 180, 180));
 
@@ -1228,18 +1235,81 @@ namespace MSIFAITOOLS
                     Color.FromArgb(255, 200, 120));
             }
 
-            AppendLog(batchRun
-                    ? "现有的分解结果（寄存信息）已读取，一括执行到此结束（未执行【CMD 分析】/【AI 分析】）。"
-                    : "现有结果已就绪，可直接点击【AI 分析】或【CMD 分析】。",
+            AppendLog("现有结果已就绪，可直接点击【AI 分析】或【CMD 分析】；" +
+                "点【开始分解】/【一括执行】会重新分解并覆盖现有结果。",
                 Color.FromArgb(150, 220, 150));
 
-            SetStatus(batchRun
-                    ? "已读取现有分解结果（" + pdfFiles.Length + " 个 PDF），一括执行结束"
-                    : "已使用现有分解结果（" + pdfFiles.Length + " 个 PDF）",
-                Color.FromArgb(46, 125, 50));
-            SetProgressText(batchRun ? "读取现有分解结果" : "使用现有分解结果");
+            SetStatus("已读取现有分解结果（" + pdfFiles.Length + " 个 PDF）", Color.FromArgb(46, 125, 50));
+            SetProgressText("已读取现有分解结果");
             progressBar.Style = ProgressBarStyle.Continuous;
             progressBar.Value = 0;
+        }
+
+        /// <summary>
+        /// 「PDF 文件夹」路径输入 / 选择后自动读取现有的分解结果（寄存信息）：
+        /// 该文件夹的 xy / table / plu txt 产物齐全（<see cref="PdfSplitService.CountCompletedOutputs"/>）时，
+        /// 直接把输出目录与分类列表还原到画面（<see cref="UseExistingSplitResult"/>），
+        /// <b>不弹任何询问框、不重新分解、不跑分析</b>。
+        /// <para>
+        /// 产物不齐全（从没分解过 / 只分解了一部分）时什么都不做 —— 点【开始分解】/【一括执行】照常分解。
+        /// 同一文件夹只读一次（<see cref="_autoReadFolder"/>），避免路径反复变化时重复写日志；
+        /// 重新分解成功后把标记改回该文件夹（分解结果已是最新，无需再读）。
+        /// </para>
+        /// </summary>
+        /// <param name="folder">「PDF 文件夹」输入框里的路径。</param>
+        private void TryAutoReadExistingResult(string folder)
+        {
+            if (IsDisposed || Disposing || _isRunning || _allStepsRunning)
+            {
+                return;   // 窗体已关闭 / 执行中（分解 / CMD / AI）：不打扰
+            }
+
+            folder = (folder ?? string.Empty).Trim();
+
+            if (folder.Length == 0 || !Directory.Exists(folder))
+            {
+                return;
+            }
+
+            if (string.Equals(_autoReadFolder, folder, StringComparison.OrdinalIgnoreCase))
+            {
+                return;   // 这个文件夹已经读过（或刚分解完），不重复读
+            }
+
+            string[] pdfFiles;
+
+            try
+            {
+                pdfFiles = PdfSplitService.FindPdfFiles(folder);
+            }
+            catch (Exception)
+            {
+                return;   // 文件夹读不了：交给点按钮时的前置检查去提示
+            }
+
+            if (pdfFiles.Length == 0)
+            {
+                return;
+            }
+
+            int completed;
+
+            try
+            {
+                completed = PdfSplitService.CountCompletedOutputs(folder, pdfFiles, null);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            if (completed != pdfFiles.Length)
+            {
+                return;   // 寄存信息不全：不读取（点按钮时照常重新分解）
+            }
+
+            _autoReadFolder = folder;
+            UseExistingSplitResult(folder, pdfFiles);
         }
 
         /// <summary>
@@ -1706,10 +1776,9 @@ namespace MSIFAITOOLS
         /// </para>
         /// <para>
         /// 任何一步失败就停下，不再跑后面的步骤 —— 后面的步骤都依赖前一步的产物（分解结果 → CMD 入库 → AI 判定）。
-        /// 分解时「是否重新分解」的询问框仍然会弹（那是决定，不是提示）：
-        /// 「是」= 重新分解并覆盖现有结果，然后继续跑【CMD 分析】→【AI 分析】；
-        /// 「否」= 不重新分解，<b>只读取现有的分解结果（寄存信息）后一括执行就结束</b>
-        /// （【CMD 分析】/【AI 分析】都不执行，需要时单独点）。
+        /// 分解<b>总是重新分解</b>并覆盖现有结果，<b>不再询问「是否重新分解」</b>；
+        /// 现有的分解结果（寄存信息）在「PDF 文件夹」路径输入 / 选择后就自动读取到画面
+        /// （见 <see cref="TryAutoReadExistingResult"/>）。
         /// </para>
         /// </summary>
         private async void BtnRunAll_Click(object sender, EventArgs e)
@@ -1742,24 +1811,8 @@ namespace MSIFAITOOLS
                 Color.FromArgb(200, 170, 255));
             SetStatus("一括执行中：开始分解...", Color.FromArgb(230, 126, 34));
 
-            // ① 开始分解（不弹完成框；「是否重新分解」的询问框照常）
+            // ① 开始分解（不弹完成框；总是重新分解并覆盖现有结果，不再询问「是否重新分解」）
             SplitRunOutcome splitOutcome = await RunSplitAsync(false);
-
-            // 「否」= 只读取了现有的分解结果（寄存信息）：一括执行到此结束，后面的步骤都不跑
-            if (splitOutcome == SplitRunOutcome.ExistingResultRead)
-            {
-                AppendLog("一括执行结束：只读取了现有的分解结果（寄存信息），未重新分解，也未执行【CMD 分析】/【AI 分析】。",
-                    Color.FromArgb(200, 170, 255));
-                SetStatus("一括执行结束（已读取现有分解结果）", Color.FromArgb(46, 125, 50));
-                SetProgressText("一括执行结束");
-
-                ShowMessage(
-                    UiText.T("已读取现有的分解结果（寄存信息），一括执行到此结束。\n\n" +
-                             "选「否」时不会重新分解，也不会执行【CMD 分析】/【AI 分析】。\n" +
-                             "需要分析时请单独点击【CMD 分析】/【AI 分析】（勾选标题栏的 DEBUG 后显示）。"),
-                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
 
             if (splitOutcome != SplitRunOutcome.Success)
             {

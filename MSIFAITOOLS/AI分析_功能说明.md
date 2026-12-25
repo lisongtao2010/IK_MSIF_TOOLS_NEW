@@ -118,14 +118,15 @@ Form1（主窗口）
 > 第 1 步 CadPartSplitter 零件分割失败（退出码非 0）时 `RunSplitAsync` 立即停止并返回 `SplitRunOutcome.Failed`：
 > 第 2 步（本工具的 PDF 分解）与【CMD 分析】/【AI 分析】都不执行（见 `Form1.IsCadSplitFailure`）；
 > 未勾选 `CadSplit` 或找不到 `CadPartSplitter.exe` 不算失败，照常执行第 2 步。
-> 分解时「是否重新分解」的询问框照常弹（那是决定，不是提示）：
-> 「是」= 重新分解并覆盖现有结果，然后接着跑【CMD 分析】→【AI 分析】；
-> **「否」= 只读取现有的分解结果（寄存信息）与分类清单，【一括执行】到此结束** ——
-> 【CMD 分析】/【AI 分析】**都不执行**（需要分析时单独点；单独点【开始分解】时同样只把结果还原到画面，不自动往下跑）。
-> 实现上「否」返回 `SplitRunOutcome.ExistingResultRead`（不再算 `Success`），`RunAllStepsAsync` 见到它就结束并弹一次
-> 「已读取现有的分解结果…一括执行到此结束」的提示（日志 / 状态栏 / 进度条同时更新）。
-> 「否」走的实现是 `UseExistingSplitResult(folder, pdfFiles, batchRun)`：还原 `_lastOutputDir` / 分类列表 / 输出目录日志，
-> 之后单独点【CMD 分析】/【AI 分析】时依赖的 `_classifications` 与 `_lastOutputDir` 因此都可用。
+> **不再询问「是否重新分解」**：分解<b>总是重新分解</b>并覆盖现有结果；
+> 现有的分解结果（寄存信息）在「PDF 文件夹」路径一输入（或点【选择】选好）就自动读取到画面，
+> <b>不用等输入框失去焦点</b> ——
+> 该文件夹的 xy / table / plu txt 齐全时，`TryAutoReadExistingResult` 直接调用
+> `UseExistingSplitResult(folder, pdfFiles)` 还原 `_lastOutputDir` / 分类列表 / 输出目录日志
+> （不弹框、不重新分解、不跑分析；之后单独点【CMD 分析】/【AI 分析】时依赖的 `_classifications`
+> 与 `_lastOutputDir` 因此都可用）。触发点：`txtFolder.TextChanged`（`TxtFolder_TextChanged`
+> 重启 250ms 防抖 `_autoReadDebounce`，停止输入即读；点【选择】赋值 `txtFolder.Text` 也走这里）；
+> 同一文件夹只读一次（`_autoReadFolder`），重新分解成功后标记为该文件夹（结果已是最新，无需再读）。
 
 > 第 0 ~ 6 步的分步按钮**在同一个分组「③  分步执行」（`grpSteps`）里**，
 > 与主按钮一起受标题栏「**DEBUG**」（`chkDebug`，中 / 日都只显示 DEBUG）控制：
