@@ -83,14 +83,15 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>
         /// 表的全部列（顺序 = 新建数据库时的列顺序 = 插入语句的参数顺序）。
-        /// 前 14 列是业务必需列：番号 / 部材名 / 部品名 / 区分 / 数量 / 切断寸法 / 部品コード /
-        /// 参照元 / H下限 / H上限 / W下限 / W上限 / 使い分け / 特注（画面也按这个顺序优先显示），
-        /// 后面是辅助列。
+        /// 前 16 列是业务必需列：番号 / 部材名 / 部品名 / 区分 / 数量 / 切断寸法 / 部品コード /
+        /// 参照元 / H下限 / H上限 / W下限 / W上限 / 使い分け / 特注 / 見込み / 切断公式
+        /// （画面也按这个顺序优先显示；見込み / 切断公式 是 加工図 专用），后面是辅助列。
         /// </summary>
         private static readonly string[] ColumnNames = new string[]
         {
             "番号", "部材名", "部材名AI推荐", "部品名", "区分", "数量", "切断寸法", "部品コード", "参照元",
             "H下限", "H上限", "W下限", "W上限", "使い分け", "特注",
+            MitokomiColumnName, CutFormulaColumnName,
             "図番", "页码", "部品図番", "基本寸法", "校验状态", "备注", "数据来源",
             "来源表格文件", "来源PDF", "登录时间"
         };
@@ -174,6 +175,18 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>「特注」列名（后加的可选列；第 4 步把 classify\特注品.json 的「追加対応特注寸法」写在这里）。</summary>
         public const string SpecialNoteColumnName = "特注";
+
+        /// <summary>
+        /// 「見込み」列名（后加的可选列）：<b>加工図</b> 专用 —— 加工図 的見込み表（表头含「見込み」）的
+        /// 第一列（<c>NC95</c> / <c>NC115</c> …）。其它图纸留空。
+        /// </summary>
+        public const string MitokomiColumnName = "見込み";
+
+        /// <summary>
+        /// 「切断公式」列名（后加的可选列）：<b>加工図</b> 专用 —— 加工図 的見込み表里表头为
+        /// 「切断公式」的那一列（没有这一列时留空，画面上手工填）。其它图纸留空。
+        /// </summary>
+        public const string CutFormulaColumnName = "切断公式";
 
         /// <summary>插入语句（列名与参数名共用 <see cref="ColumnNames"/>，避免两处不一致）。</summary>
         private static readonly string InsertSql = BuildInsertSql();
@@ -404,6 +417,8 @@ namespace MSIFAITOOLS.Services
                 "[" + WidthMaxColumnName + "] TEXT, " +
                 "[" + UsageKindColumnName + "] TEXT, " +
                 "[" + SpecialNoteColumnName + "] TEXT, " +
+                "[" + MitokomiColumnName + "] TEXT, " +
+                "[" + CutFormulaColumnName + "] TEXT, " +
                 "[図番] TEXT NOT NULL, " +
                 "[页码] INTEGER NOT NULL DEFAULT 0, " +
                 "[部品図番] TEXT, " +
@@ -447,6 +462,9 @@ namespace MSIFAITOOLS.Services
                 EnsureColumn(transaction, WidthMaxColumnName, "TEXT");
                 EnsureColumn(transaction, UsageKindColumnName, "TEXT");
                 EnsureColumn(transaction, SpecialNoteColumnName, "TEXT");
+                // 加工図 专用列（見込み / 切断公式）：老库打开时补上（历史上没有这项数据，不回填）
+                EnsureColumn(transaction, MitokomiColumnName, "TEXT");
+                EnsureColumn(transaction, CutFormulaColumnName, "TEXT");
 
                 if (sourceKindAdded)
                 {
@@ -728,6 +746,8 @@ namespace MSIFAITOOLS.Services
             command.Parameters["@W上限"].Value = part.WidthMax ?? string.Empty;
             command.Parameters["@使い分け"].Value = part.UsageKind ?? string.Empty;
             command.Parameters["@特注"].Value = part.SpecialNote ?? string.Empty;
+            command.Parameters["@見込み"].Value = part.Mitokomi ?? string.Empty;
+            command.Parameters["@切断公式"].Value = part.CutFormula ?? string.Empty;
             command.Parameters["@部品図番"].Value = part.PartDrawingNo;
             command.Parameters["@基本寸法"].Value = part.BasicSize;
             command.Parameters["@校验状态"].Value = part.VerifyStatus;
@@ -744,16 +764,20 @@ namespace MSIFAITOOLS.Services
         ///   <item><b>基本図 的行</b>（数据来源 = <see cref="PartSourceKind.CmdBasic"/>）：写
         ///     <see cref="PartBasicInfo.SourceTag"/> 里的<b>参照先</b>（部品表「備考」列，已补全前缀）——
         ///     这就是最终 Excel 的「参照先」；</item>
-        ///   <item>其余行（含基本図 但没有参照先的行）：写该行「図番」的前
+        ///   <item><b>加工図 的行</b>（数据来源 = <see cref="PartSourceKind.CmdMachining"/>）：与基本図 一样写
+        ///     画面「参照先」（<see cref="PartBasicInfo.SourceTag"/>）的值，没有值时按図番 前 10 位兜底；</item>
+        ///   <item>其余行（含基本図 / 加工図 但没有参照先的行）：写该行「図番」的前
         ///     <see cref="ReferenceTagLength"/> 位（<see cref="ResolveReferenceTag"/>）；図番 为空时原样写
         ///     <see cref="PartBasicInfo.SourceTag"/>。</item>
         /// </list>
         /// </summary>
         private static string ResolveReferenceTagValue(PartBasicInfo part, string drawingNo)
         {
-            // 基本図：「参照元」= 備考 的参照先（拆条时每条一个，见 CmdPartAnalyzer.SplitReferenceTagRows）
+            // 基本図：「参照元」= 備考 的参照先（拆条时每条一个，见 CmdPartAnalyzer.SplitReferenceTagRows）；
+            // 加工図：画面「参照先」的值（没有时按図番 前 10 位兜底，与基本図 的写法一致）
             if (part != null &&
-                string.Equals(part.SourceKind, PartSourceKind.CmdBasic, StringComparison.Ordinal) &&
+                (string.Equals(part.SourceKind, PartSourceKind.CmdBasic, StringComparison.Ordinal) ||
+                 string.Equals(part.SourceKind, PartSourceKind.CmdMachining, StringComparison.Ordinal)) &&
                 !string.IsNullOrWhiteSpace(part.SourceTag))
             {
                 return part.SourceTag.Trim();
@@ -788,7 +812,8 @@ namespace MSIFAITOOLS.Services
         ///         来源分类看「数据来源」列；</item>
         ///   <item><b>基本図 的行</b>（数据来源 = <see cref="PartSourceKind.CmdBasic"/>）的「参照元」
         ///         是部品表「備考」的<b>参照先</b>（如 <c>H310C10011</c>），<b>不</b>改成図番；
-        ///         只有参照元为空时才补成図番前 10 位；</item>
+        ///         <b>加工図 的行</b>（数据来源 = <see cref="PartSourceKind.CmdMachining"/>）的「参照元」
+        ///         同理（画面「参照先」的值）；这两类只有参照元为空时才补成図番前 10 位；</item>
         ///   <item>「部材名」为 NULL / 空串 / 只有空白的行补成 <see cref="PartBasicInfo.MemberNameFallback"/>。</item>
         /// </list>
         /// 发生在 <see cref="EnsureSchema"/> 里，所以老数据库一打开就对齐，画面上不会再看到旧值。
@@ -799,12 +824,13 @@ namespace MSIFAITOOLS.Services
             string drawingNoPrefix = "SUBSTR(IFNULL([" + DrawingNoColumnName + "], ''), 1, " +
                 ReferenceTagLength.ToString(CultureInfo.InvariantCulture) + ")";
 
-            // 基本図 的行「参照元」= 部品表「備考」的参照先（不是図番），不能被覆盖：
-            // 只把「参照元 ≠ 図番前 10 位」且「不是（基本図 且参照元非空）」的行对齐
+            // 基本図 的行「参照元」= 部品表「備考」的参照先（不是図番）、加工図 的行 = 画面「参照先」，
+            // 都不能被覆盖：只把「参照元 ≠ 図番前 10 位」且「不是（基本図 / 加工図 且参照元非空）」的行对齐
             Execute("UPDATE [" + TableName + "] SET [" + SourceTagColumnName + "] = " + drawingNoPrefix +
                 " WHERE IFNULL([" + SourceTagColumnName + "], '') <> " + drawingNoPrefix +
-                " AND (IFNULL([" + SourceKindColumnName + "], '') <> '" + PartSourceKind.CmdBasic +
-                "' OR IFNULL(TRIM([" + SourceTagColumnName + "]), '') = '');", transaction);
+                " AND (IFNULL([" + SourceKindColumnName + "], '') NOT IN ('" + PartSourceKind.CmdBasic +
+                "', '" + PartSourceKind.CmdMachining +
+                "') OR IFNULL(TRIM([" + SourceTagColumnName + "]), '') = '');", transaction);
 
             Execute("UPDATE [" + TableName + "] SET [" + MemberNameColumnName + "] = '" +
                 PartBasicInfo.MemberNameFallback + "' WHERE IFNULL(TRIM(REPLACE([" +
@@ -1255,6 +1281,8 @@ namespace MSIFAITOOLS.Services
                         part.WidthMax = ReadText(reader, "W上限");
                         part.UsageKind = ReadText(reader, "使い分け");
                         part.SpecialNote = ReadText(reader, "特注");
+                        part.Mitokomi = ReadText(reader, MitokomiColumnName);
+                        part.CutFormula = ReadText(reader, CutFormulaColumnName);
                         part.VerifyStatus = ReadText(reader, "校验状态");
                         part.Remark = ReadText(reader, "备注");
                         part.SourceKind = ReadText(reader, "数据来源");

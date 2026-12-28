@@ -1059,8 +1059,10 @@ namespace MSIFAITOOLS.Services
         /// <summary>
         /// 读取 CSV：逗号分隔、双引号包裹的字段内可含逗号 / 换行、内部引号用两个引号转义；
         /// BOM 由 <see cref="File.ReadAllText(string, Encoding)"/> 自动丢弃。
+        /// <para>internal：<see cref="CmdMachiningPartAnalyzer"/>（加工図 的見込み表 / 部品表）也用它读
+        /// <c>tables\table_NN.csv</c>，解析规则与アッセンブリ図 / 基本図 完全一致。</para>
         /// </summary>
-        private static List<string[]> ReadCsv(string path)
+        internal static List<string[]> ReadCsv(string path)
         {
             List<string[]> rows = new List<string[]>();
             string text = File.ReadAllText(path, Encoding.UTF8);
@@ -1147,7 +1149,7 @@ namespace MSIFAITOOLS.Services
         // ── 小工具 ───────────────────────────────────────────────────────────
 
         /// <summary>取指定列的文本（列号为 -1 或越界时返回空字符串）。</summary>
-        private static string Cell(string[] row, int column)
+        internal static string Cell(string[] row, int column)
         {
             if (row == null || column < 0 || column >= row.Length)
             {
@@ -1188,7 +1190,7 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>归一化：去掉半角 / 全角空格与换行（PDF 表头常被拆成两行）。</summary>
-        private static string Normalize(string value)
+        internal static string Normalize(string value)
         {
             if (string.IsNullOrEmpty(value))
             {
@@ -1203,7 +1205,7 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>整行都是空白（尾部空行、合并单元格造成的空行）。</summary>
-        private static bool IsEmptyRow(string[] row)
+        internal static bool IsEmptyRow(string[] row)
         {
             if (row == null)
             {

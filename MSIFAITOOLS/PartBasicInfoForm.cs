@@ -11,16 +11,21 @@ using MSIFAITOOLS.Services;
 namespace MSIFAITOOLS
 {
     /// <summary>
-    /// 部品基本情報画面（アセンブリ図 / 基本図 / 要領図；原「部品基本信息」画面）：显示指定 PDF（図番）已登录到 SQLite 的部品明细，
+    /// 部品基本情報画面（アッセンブリ図 / 基本図 / 加工図 / 要領図；原「部品基本信息」画面）：显示指定 PDF（図番）已登录到 SQLite 的部品明细，
     /// 并支持在画面上直接编辑、追加行、删除行，保存后回写数据库。
-    /// 本画面<b>按图纸种类 アセンブリ図 / 基本図 / 要領図</b> 的部品基本情報（标题见 <see cref="ResolveBaseTitle"/>）。
+    /// 本画面<b>按图纸种类 アッセンブリ図 / 基本図 / 加工図 / 要領図</b> 的部品基本情報（标题见 <see cref="ResolveBaseTitle"/>）。
     /// <b>基本図</b> 时不显示「部品コード（部品CD）/ H下限 / H上限 / W下限 / W上限 / 特注」6 列
     /// （见 <see cref="BasicHiddenColumnNames"/> / <see cref="ApplyDrawingCategoryColumns"/>），
     /// 并且「参照元」列的表头显示「参照先」（值不变，见 <see cref="ApplySourceTagHeader"/>）；
     /// 另外在「参照先」列前面有一列只读的「参照元」（<see cref="ReferenceSourceColumnName"/>，
     /// 内容 = 本图的図番号，取自 <c>classify\PdfInfoList.txt</c> 的「図番号」列）。
+    /// <b>加工図</b> 时只显示 14 列（行号 / 見込み / 部品ｺｰﾄﾞ / H下限 / H上限 / W下限 / W上限 / 切断公式 /
+    /// 部品名 / 参照先 / 参照元 / 数量 / 使い分け / 特注，见 <see cref="MachiningDisplayOrder"/>），
+    /// 其中「見込み / 切断公式」是加工図 专用列（<see cref="MitokomiColumnName"/> / <see cref="CutFormulaColumnName"/>），
+    /// 其余列（<see cref="MachiningHiddenColumnNames"/>）隐藏；「参照先 / 参照元」这两列与基本図 同一套
+    /// （colSourceTag 显示为「参照先」，colReferenceSource 显示本图的図番号）。
     /// <b>要領図</b> 与アッセンブリ図 一样显示全部业务列（部品コード / H・W 上下限 / 特注 等），
-    /// 只是不显示基本図 专用的只读「参照元」列、也不做「アッセンブリ図 行 → 要領図 行」的关联高亮。
+    /// 只是不显示基本図 / 加工図 专用的只读「参照元」列、也不做「アッセンブリ図 行 → 要領図 行」的关联高亮。
     /// 由【分类结果】选中 PDF 行后点击【部品信息】/右键菜单/Enter 打开；
     /// 窗口可复用（<see cref="ShowDrawing(string, PdfCategory)"/> 切换显示内容）。
     ///
@@ -277,6 +282,52 @@ namespace MSIFAITOOLS
         /// </summary>
         private const string ReferenceSourceColumnName = "colReferenceSource";
 
+        /// <summary>
+        /// 「見込み」列的名字（<c>colMitokomi</c>）：<b>加工図</b> 专用 —— 加工図 的見込み表
+        /// （表头含「見込み」）第一列的值（<c>NC95</c> / <c>NC115</c> …）。
+        /// 只在加工図 画面显示（见 <see cref="ApplyDrawingCategoryColumns"/>），其它图纸隐藏。
+        /// </summary>
+        private const string MitokomiColumnName = "colMitokomi";
+
+        /// <summary>
+        /// 「切断公式」列的名字（<c>colCutFormula</c>）：<b>加工図</b> 专用 —— 加工図 的見込み表里
+        /// 表头为「切断公式」的那一列的值（没有这一列时留空，画面上手工填）。
+        /// 只在加工図 画面显示，其它图纸隐藏。
+        /// </summary>
+        private const string CutFormulaColumnName = "colCutFormula";
+
+        /// <summary>
+        /// <b>加工図</b> 的画面上<b>不显示</b>的列（见 <see cref="ApplyDrawingCategoryColumns"/>）：
+        /// 番号 / 部材名 / 区分 / 切断寸法 / 页码 / 部品図番 / 基本寸法 / 校验状态 / 备注 /
+        /// 数据来源 / 登录时间 —— 加工図 画面只显示 <see cref="MachiningDisplayOrder"/> 里的 14 列
+        /// （行号 + 見込み / 部品ｺｰﾄﾞ / H下限 / H上限 / W下限 / W上限 / 切断公式 / 部品名 /
+        /// 参照先 / 参照元 / 数量 / 使い分け / 特注）。
+        /// <para>
+        /// 隐藏的列仍在列集合里（<see cref="PopulateParts"/> 的 <c>Rows.Add</c> 位置参数不用改），
+        /// 值也照常保留在单元格 / 数据库里，只是画面上不显示；切到其它图纸时恢复显示。
+        /// </para>
+        /// </summary>
+        private static readonly string[] MachiningHiddenColumnNames =
+        {
+            "colNumber", MemberNameColumnName, "colFrameKind", "colCutSize", "colPage",
+            PartDrawingNoColumnName, "colBasicSize", "colVerifyStatus", "colRemark",
+            "colSourceKind", "colLoginTime"
+        };
+
+        /// <summary>
+        /// <b>加工図</b> 画面的列显示顺序（从左到右；<see cref="ApplyColumnOrder"/> 按它设 <c>DisplayIndex</c>）：
+        /// 行号 / 見込み / 部品ｺｰﾄﾞ / H下限 / H上限 / W下限 / W上限 / 切断公式 / 部品名 /
+        /// 参照先（<see cref="SourceTagColumnName"/>）/ 参照元（<see cref="ReferenceSourceColumnName"/>）/
+        /// 数量 / 使い分け / 特注。
+        /// </summary>
+        private static readonly string[] MachiningDisplayOrder =
+        {
+            RowNumberColumnName, MitokomiColumnName, PartCodeColumnName,
+            "colHeightMin", "colHeightMax", "colWidthMin", "colWidthMax", CutFormulaColumnName,
+            PartNameColumnName, SourceTagColumnName, ReferenceSourceColumnName,
+            "colQuantity", "colUsageKind", "colSpecialNote"
+        };
+
         /// <summary>「参照元」列的表头文字（基本図 专用，只读）。</summary>
         private const string ReferenceSourceHeaderText = "参照元";
 
@@ -426,6 +477,34 @@ namespace MSIFAITOOLS
             "H下限", "H上限", "W下限", "W上限", "使い分け", "特注"
         };
 
+        /// <summary>
+        /// <b>加工図</b> 的「保存 Excel」导出列（画面列名，顺序 = Excel 列顺序）：
+        /// 見込み / 部品ｺｰﾄﾞ / H下限 / H上限 / W下限 / W上限 / 切断公式 / 部品名 / 参照元 / 数量 / 使い分け / 特注。
+        /// <para>
+        /// 加工図 的「見込み / 切断公式」是它独有的核心数据，<see cref="ExportColumnNames"/>（アッセンブリ図 /
+        /// 基本図 用的 13 列）里没有这两列，所以加工図 单独用这一套（见 <see cref="ResolveExportColumnNames"/>）。
+        /// </para>
+        /// </summary>
+        private static readonly string[] ExportMachiningColumnNames =
+        {
+            MitokomiColumnName, PartCodeColumnName, "colHeightMin", "colHeightMax", "colWidthMin",
+            "colWidthMax", CutFormulaColumnName, PartNameColumnName, SourceTagColumnName,
+            "colQuantity", "colUsageKind", "colSpecialNote"
+        };
+
+        /// <summary>加工図 的导出表头（与 <see cref="ExportMachiningColumnNames"/> 一一对应）。</summary>
+        private static readonly string[] ExportMachiningColumnHeaders =
+        {
+            "見込み", "部品ｺｰﾄﾞ", "H下限", "H上限", "W下限", "W上限", "切断公式", "部品名",
+            "参照元", "数量", "使い分け", "特注"
+        };
+
+        /// <summary>加工図 的导出列宽（Excel 字符数，与 <see cref="ExportMachiningColumnHeaders"/> 一一对应）。</summary>
+        private static readonly double[] ExportMachiningColumnWidths =
+        {
+            14, 16, 10, 10, 10, 10, 22, 34, 16, 8, 16, 20
+        };
+
         /// <summary>导出列宽（Excel 字符数，与 <see cref="ExportColumnHeaders"/> 一一对应）。</summary>
         private static readonly double[] ExportColumnWidths =
         {
@@ -478,6 +557,18 @@ namespace MSIFAITOOLS
         private const string ExportInstructionSheetName = "要領図";
 
         /// <summary>
+        /// 加工図 的导出目录下的二级子文件夹名（&lt;AiAppData&gt;\output\MachiningDwg）。
+        /// 与アッセンブリ図 / 要領図 分开，避免同名文件互相覆盖。
+        /// </summary>
+        private const string ExportMachiningDrawingFolderName = "MachiningDwg";
+
+        /// <summary>加工図 的导出文件名前缀（<c>m_&lt;図番&gt;.xlsx</c>）。</summary>
+        private const string ExportMachiningFileNamePrefix = "m_";
+
+        /// <summary>加工図 的导出工作表名（文件里只有这一张表）。</summary>
+        private const string ExportMachiningSheetName = "加工図";
+
+        /// <summary>
         /// 画面标题的中文原文（翻译键；日语 = 「アセンブリ図部品基本情報」，
         /// 见 <c>Services\UiText.Japanese.cs</c> 的「部品基本信息画面」一节）。
         /// <para>
@@ -503,6 +594,14 @@ namespace MSIFAITOOLS
         /// 即使一行部品都没有（还没跑【CMD 分析】）也一样。
         /// </summary>
         private const string InstructionTitleText = "要領図部品基本情报";
+
+        /// <summary>
+        /// 加工図 的部品基本信息画面标题（翻译键；日语 = 「加工図部品基本情報」）。
+        /// 主画面传来的图纸分类是加工図（<see cref="PdfCategory.Machining"/>）时用它 ——
+        /// 即使一行部品都没有（还没跑【CMD 分析】）也一样；
+        /// 分类未知时退回「表格里全是加工図 的行」的判定（见 <see cref="ResolveBaseTitle"/>）。
+        /// </summary>
+        private const string MachiningTitleText = "加工図部品基本情报";
 
         public PartBasicInfoForm()
             : this(null)
@@ -685,51 +784,142 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 按当前图纸分类切换列显示：<b>基本図</b> 时隐藏 <see cref="BasicHiddenColumnNames"/>
-        /// （部品CD / H下限 / H上限 / W下限 / W上限 / 特注），其它图纸（アッセンブリ図 / 要領図 等）恢复显示。
+        /// 按当前图纸分类切换列显示 / 列顺序 / 列头文字：
+        /// <list type="bullet">
+        ///   <item><b>基本図</b>：隐藏 <see cref="BasicHiddenColumnNames"/>
+        ///     （部品CD / H下限 / H上限 / W下限 / W上限 / 特注），只读「参照元」（colReferenceSource）显示，
+        ///     colSourceTag 表头显示「参照先」；</item>
+        ///   <item><b>加工図</b>：只显示 <see cref="MachiningDisplayOrder"/> 的 14 列
+        ///     （行号 / 見込み / 部品ｺｰﾄﾞ / H下限 / H上限 / W下限 / W上限 / 切断公式 / 部品名 /
+        ///     参照先 / 参照元 / 数量 / 使い分け / 特注），其余（<see cref="MachiningHiddenColumnNames"/>）隐藏，
+        ///     并按 <see cref="ApplyColumnOrder"/> 排好列顺序；colSourceTag 同样显示「参照先」；</item>
+        ///   <item>其它图纸（アッセンブリ図 / 要領図 等）：显示全部业务列 + 辅助列（見込み / 切断公式 除外），
+        ///     不显示基本図 / 加工図 专用的只读「参照元」列。</item>
+        /// </list>
         /// <para>
-        /// 要領図 与アッセンブリ図 一样显示全部业务列（02 CSV 里有部品コード / 枠区分 / 員数，
-        /// 其余列即使为空也按 Assembly 的版式保留），只是不显示基本図 专用的只读「参照元」列。
         /// 隐藏的列仍在列集合里（<see cref="PopulateParts"/> 的 <c>Rows.Add</c> 位置参数不用改），
         /// 值也照常保留在单元格 / 数据库里，只是画面上不显示；
         /// 基本図 时 <see cref="ApplyPartCodeGuess"/> 也会跳过（不会在后台按部品名 补部品CD）。
         /// </para>
-        /// <para>
-        /// 同时把「参照元」列的表头按分类切换：<b>基本図</b> → 「参照先」，其它 → 「参照元」
-        /// （值不变，见 <see cref="ApplySourceTagHeader"/>）。
-        /// </para>
         /// </summary>
         private void ApplyDrawingCategoryColumns()
         {
-            bool visible = _drawingCategory != PdfCategory.Basic;
-
-            foreach (string columnName in BasicHiddenColumnNames)
+            foreach (DataGridViewColumn column in dgvParts.Columns)
             {
-                DataGridViewColumn column = dgvParts.Columns[columnName];
+                bool visible = ResolveColumnVisible(column.Name);
 
-                if (column != null && column.Visible != visible)
+                if (column.Visible != visible)
                 {
                     column.Visible = visible;
                 }
             }
 
-            // 「参照元」列（colReferenceSource，只读）= 本图（基本図）的図番号：只在基本図 显示。
-            // 其它图纸的「参照元」是 colSourceTag（见下面的 ApplySourceTagHeader），这一列不显示。
-            DataGridViewColumn referenceSourceColumn = dgvParts.Columns[ReferenceSourceColumnName];
-            bool showReferenceSource = _drawingCategory == PdfCategory.Basic;
+            // 「参照元」列（colSourceTag）：基本図 / 加工図 时列头显示「参照先」（值不变），其它显示「参照元」
+            ApplySourceTagHeader();
 
-            if (referenceSourceColumn != null && referenceSourceColumn.Visible != showReferenceSource)
+            // 加工図 时按 MachiningDisplayOrder 排列；其它图纸恢复「行号最左、其余按列集合顺序」
+            ApplyColumnOrder();
+        }
+
+        /// <summary>
+        /// 某一列在当前图纸分类（<see cref="_drawingCategory"/>）下是否显示
+        /// （规则见 <see cref="ApplyDrawingCategoryColumns"/>）。
+        /// </summary>
+        private bool ResolveColumnVisible(string columnName)
+        {
+            bool isBasic = _drawingCategory == PdfCategory.Basic;
+            bool isMachining = _drawingCategory == PdfCategory.Machining;
+
+            // 加工図 专用的 2 列（見込み / 切断公式）：只在加工図 显示
+            if (columnName == MitokomiColumnName || columnName == CutFormulaColumnName)
             {
-                referenceSourceColumn.Visible = showReferenceSource;
+                return isMachining;
             }
 
-            // 「参照元」列（colSourceTag）：基本図 时列头显示「参照先」（值不变，还是部品表「備考」的参照先）
-            ApplySourceTagHeader();
+            // 只读「参照元」（colReferenceSource，本图的図番号）：基本図 / 加工図 显示，其它隐藏
+            if (columnName == ReferenceSourceColumnName)
+            {
+                return isBasic || isMachining;
+            }
+
+            if (isMachining)
+            {
+                return Array.IndexOf(MachiningHiddenColumnNames, columnName) < 0;
+            }
+
+            if (isBasic)
+            {
+                return Array.IndexOf(BasicHiddenColumnNames, columnName) < 0;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 按规定顺序排列列（<c>DisplayIndex</c>）：
+        /// <b>加工図</b> → <see cref="MachiningDisplayOrder"/> 的 14 列在最前，其余（隐藏列）按列集合顺序放后面；
+        /// 其它图纸 → 「行号」（<see cref="RowNumberColumnName"/>，冻结列）最左，其余按列集合顺序（画面原样）。
+        /// <para>
+        /// <c>DisplayIndex</c> 是「全部列（含隐藏列）的排列」（0..N-1 各不重复），隐藏列也要一起排，
+        /// 不然只给可见列设值会打乱排列 / 抛异常；列集合本身的顺序（= <c>Rows.Add</c> 的位置参数顺序）
+        /// 不动，所以 <see cref="PopulateParts"/> / <see cref="InsertBlankRow"/> 不用改。
+        /// </para>
+        /// </summary>
+        private void ApplyColumnOrder()
+        {
+            List<DataGridViewColumn> ordered = new List<DataGridViewColumn>();
+            bool isMachining = _drawingCategory == PdfCategory.Machining;
+
+            if (isMachining)
+            {
+                foreach (string columnName in MachiningDisplayOrder)
+                {
+                    DataGridViewColumn column = dgvParts.Columns[columnName];
+
+                    if (column != null && !ordered.Contains(column))
+                    {
+                        ordered.Add(column);
+                    }
+                }
+
+                foreach (DataGridViewColumn column in dgvParts.Columns)
+                {
+                    if (!ordered.Contains(column))
+                    {
+                        ordered.Add(column);
+                    }
+                }
+            }
+            else
+            {
+                DataGridViewColumn rowNumber = dgvParts.Columns[RowNumberColumnName];
+
+                if (rowNumber != null)
+                {
+                    ordered.Add(rowNumber);
+                }
+
+                foreach (DataGridViewColumn column in dgvParts.Columns)
+                {
+                    if (!ReferenceEquals(column, rowNumber))
+                    {
+                        ordered.Add(column);
+                    }
+                }
+            }
+
+            for (int index = 0; index < ordered.Count; index++)
+            {
+                if (ordered[index].DisplayIndex != index)
+                {
+                    ordered[index].DisplayIndex = index;
+                }
+            }
         }
 
         /// <summary>
         /// 按当前图纸分类切换「参照元」列的表头文字 / 悬停提示：
-        /// <b>基本図</b> → 「参照先」（<see cref="BasicSourceTagHeaderText"/>），
+        /// <b>基本図 / 加工図</b> → 「参照先」（<see cref="BasicSourceTagHeaderText"/>），
         /// 其它 → 「参照元」（<see cref="SourceTagHeaderText"/>）。
         /// <para>
         /// 用 <see cref="UiLocalization.SetText(DataGridViewColumn,string)"/> 改列头：
@@ -747,18 +937,21 @@ namespace MSIFAITOOLS
             }
 
             UiLocalization.SetText(column, ResolveSourceTagDisplayName());
-            column.HeaderCell.ToolTipText = _drawingCategory == PdfCategory.Basic
+            column.HeaderCell.ToolTipText = _drawingCategory == PdfCategory.Basic ||
+                _drawingCategory == PdfCategory.Machining
                 ? BasicSourceTagHeaderToolTipText
                 : SourceTagHeaderToolTipText;
         }
 
         /// <summary>
-        /// 「参照元」列在当前图纸上的叫法：<b>基本図</b> → 「参照先」，其它 → 「参照元」。
+        /// 「参照元」列在当前图纸上的叫法：<b>基本図 / 加工図</b> → 「参照先」，其它 → 「参照元」。
         /// 列头（<see cref="ApplySourceTagHeader"/>）和找不到 PDF 时的提示（<see cref="OpenLinkPreview"/>）共用。
         /// </summary>
         private string ResolveSourceTagDisplayName()
         {
-            return _drawingCategory == PdfCategory.Basic ? BasicSourceTagHeaderText : SourceTagHeaderText;
+            return _drawingCategory == PdfCategory.Basic || _drawingCategory == PdfCategory.Machining
+                ? BasicSourceTagHeaderText
+                : SourceTagHeaderText;
         }
 
         /// <summary>
@@ -771,10 +964,11 @@ namespace MSIFAITOOLS
         /// </summary>
         private void LoadParts()
         {
-            // 「参照元」列（基本図 专用）= 本图在 classify\PdfInfoList.txt 里的「図番号」；
+            // 「参照元」列（基本図 / 加工図 专用）= 本图在 classify\PdfInfoList.txt 里的「図番号」；
             // 清单里没有 / 读不到时退回 PDF 文件名去扩展名（_drawingNo）。
             // 其它图纸不显示这一列，不必读清单
-            _referenceSourceDrawingNo = _drawingCategory == PdfCategory.Basic
+            _referenceSourceDrawingNo = _drawingCategory == PdfCategory.Basic ||
+                _drawingCategory == PdfCategory.Machining
                 ? ResolveReferenceSourceDrawingNo()
                 : string.Empty;
 
@@ -885,8 +1079,9 @@ namespace MSIFAITOOLS
             {
                 dgvParts.Rows.Clear();
 
-                // 「参照元」（基本図 专用，只读）：本图的図番号（清单值），所有行相同
-                string referenceSource = _drawingCategory == PdfCategory.Basic
+                // 「参照元」（基本図 / 加工図 专用，只读）：本图的図番号（清单值），所有行相同
+                string referenceSource = _drawingCategory == PdfCategory.Basic ||
+                    _drawingCategory == PdfCategory.Machining
                     ? _referenceSourceDrawingNo
                     : string.Empty;
 
@@ -905,7 +1100,7 @@ namespace MSIFAITOOLS
                         part.Quantity,              // 数量
                         part.CutSize,               // 切断寸法
                         part.PartCode,              // 部品コード
-                        referenceSource,            // 参照元（基本図 专用，只读）
+                        referenceSource,            // 参照元（基本図 / 加工図 专用，只读）
                         part.SourceTag,             // 参照先（colSourceTag；其它图纸 = 参照元）
                         part.HeightMin,             // H下限
                         part.HeightMax,             // H上限
@@ -913,6 +1108,8 @@ namespace MSIFAITOOLS
                         part.WidthMax,              // W上限
                         part.UsageKind,             // 使い分け
                         part.SpecialNote,           // 特注
+                        part.Mitokomi,              // 見込み（加工図 专用）
+                        part.CutFormula,            // 切断公式（加工図 专用）
                         part.Page.ToString(),       // 页码
                         part.PartDrawingNo,         // 部品図番
                         part.BasicSize,             // 基本寸法
@@ -928,8 +1125,11 @@ namespace MSIFAITOOLS
                     ApplyRowStyle(row);
 
                     // 部品コード 为空的行：按部品名 从部材 mapping 表 / 部品マスタ 自动补，并标色提醒确认
-                    // （基本図 没有「部品コード」列，也不需要部品CD → 不补，免得保存时把补的值写进库里）
-                    if (_drawingCategory != PdfCategory.Basic)
+                    // （基本図 没有「部品コード」列，也不需要部品CD → 不补，免得保存时把补的值写进库里；
+                    //   加工図 的部品コード 是从「見込み表 ↔ 部品表 反序配对」精确得来的，
+                    //   同样不猜 —— 免得把猜的部品CD 写进库里，见 CmdMachiningPartAnalyzer）
+                    if (_drawingCategory != PdfCategory.Basic &&
+                        _drawingCategory != PdfCategory.Machining)
                     {
                         ApplyPartCodeGuess(row, true);
                     }
@@ -954,12 +1154,14 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 初始化部品明细表格的列（与 <see cref="PopulateParts"/> 的填充顺序一致）。
-        /// 前 15 列是业务必需列，按「番号 / 部材名 / 部品名 / 区分 / 数量 / 切断寸法 / 部品コード /
-        /// 参照元（基本図 专用，只读）/ 参照先（colSourceTag；其它图纸列头显示「参照元」）/
-        /// H下限 / H上限 / W下限 / W上限 / 使い分け / 特注」的顺序优先显示，
-        /// 其余为辅助列。<b>基本図</b> 时其中「部品コード / H下限 / H上限 / W下限 / W上限 / 特注」6 列由
-        /// <see cref="ApplyDrawingCategoryColumns"/> 隐藏（列仍在列集合里，只是不显示）；
-        /// 只读的「参照元」列（<see cref="ReferenceSourceColumnName"/>）反过来只在基本図 显示。
+        /// 前 17 列是业务必需列，按「番号 / 部材名 / 部品名 / 区分 / 数量 / 切断寸法 / 部品コード /
+        /// 参照元（基本図 / 加工図 专用，只读）/ 参照先（colSourceTag；基本図 / 加工図 时列头显示「参照先」）/
+        /// H下限 / H上限 / W下限 / W上限 / 使い分け / 特注 / 見込み（加工図 专用）/
+        /// 切断公式（加工図 专用）」的顺序优先显示，其余为辅助列。
+        /// <b>基本図</b> 时其中「部品コード / H下限 / H上限 / W下限 / W上限 / 特注」6 列、
+        /// <b>加工図</b> 时除 <see cref="MachiningDisplayOrder"/> 的 14 列以外的列（含 見込み / 切断公式 以外的）
+        /// 由 <see cref="ApplyDrawingCategoryColumns"/> 隐藏（列仍在列集合里，只是不显示）；
+        /// 只读的「参照元」列（<see cref="ReferenceSourceColumnName"/>）反过来只在基本図 / 加工図 显示。
         /// 最前面还固定一列「行号」（<c>colNo</c>，Excel 的行号栏那样，只读、点一下选中整行）；
         /// 它在列集合里仍放在最后（<see cref="PopulateParts"/> / <c>InsertBlankRow</c> 的位置参数不用改），
         /// 只靠 <c>DisplayIndex = 0</c> + <c>Frozen</c> 显示在最左侧。
@@ -1029,6 +1231,23 @@ namespace MSIFAITOOLS
             AddColumn("colWidthMax", "W上限", 64, DataGridViewContentAlignment.MiddleCenter, false);
             AddColumn("colUsageKind", "使い分け", 96, DataGridViewContentAlignment.MiddleLeft, false);
             AddColumn("colSpecialNote", "特注", 120, DataGridViewContentAlignment.MiddleLeft, false);
+            // 加工図 专用（見込み / 切断公式）：默认隐藏，只有加工図 时由 ApplyDrawingCategoryColumns 显示
+            AddColumn(MitokomiColumnName, "見込み", 84, DataGridViewContentAlignment.MiddleCenter, false);
+            dgvParts.Columns[MitokomiColumnName].HeaderCell.ToolTipText =
+                "見込み（加工図 专用）：\\n" +
+                "  · 加工図 的「見込み表」（表头含「見込み」的表，如 見込み / a / b / c / ｄ）第一列的值\\n" +
+                "    （如 NC95 / NC115 / …）；\\n" +
+                "  · 【CMD 分析】第 1 步把見込み表与「不带标题的部品表」（部品名 末尾 = 見込み、部品コード）\\n" +
+                "    反序配对后写入（画面上也可手工改）。\\n" +
+                "  · 其它图纸（アッセンブリ図 / 基本図 / 要領図）不显示这一列。";
+            dgvParts.Columns[MitokomiColumnName].Visible = false;
+            AddColumn(CutFormulaColumnName, "切断公式", 120, DataGridViewContentAlignment.MiddleLeft, false);
+            dgvParts.Columns[CutFormulaColumnName].HeaderCell.ToolTipText =
+                "切断公式（加工図 专用）：\\n" +
+                "  · 加工図 的「見込み表」里表头为「切断公式」的那一列的值；\\n" +
+                "  · 見込み表没有这一列时留空，画面上手工填。\\n" +
+                "  · 其它图纸（アッセンブリ図 / 基本図 / 要領図）不显示这一列。";
+            dgvParts.Columns[CutFormulaColumnName].Visible = false;
 
             // ── 辅助列 ───────────────────────────────────────────────────
             AddColumn("colPage", "页码", 46, DataGridViewContentAlignment.MiddleCenter, false);
@@ -1234,8 +1453,10 @@ namespace MSIFAITOOLS
                     string.Empty,                       // 数量
                     string.Empty,                       // 切断寸法
                     string.Empty,                       // 部品コード
-                    _drawingCategory == PdfCategory.Basic ? _referenceSourceDrawingNo : string.Empty,
-                                                        // 参照元（基本図 专用，只读）
+                    _drawingCategory == PdfCategory.Basic ||
+                    _drawingCategory == PdfCategory.Machining
+                        ? _referenceSourceDrawingNo
+                        : string.Empty,                 // 参照元（基本図 / 加工図 专用，只读）
                     string.Empty,                       // 参照先（保存时按「手工追加」写入）
                     string.Empty,                       // H下限
                     string.Empty,                       // H上限
@@ -1243,6 +1464,8 @@ namespace MSIFAITOOLS
                     string.Empty,                       // W上限
                     string.Empty,                       // 使い分け
                     string.Empty,                       // 特注
+                    string.Empty,                       // 見込み（加工図 专用）
+                    string.Empty,                       // 切断公式（加工図 专用）
                     page.ToString(),                    // 页码
                     string.Empty,                       // 部品図番
                     string.Empty,                       // 基本寸法
@@ -1314,7 +1537,7 @@ namespace MSIFAITOOLS
 
             int insertIndex = source.Index + 1;
 
-            // 按「列集合顺序」逐列复制（列由 InitializePartsGrid 用代码创建，共 23 列；
+            // 按「列集合顺序」逐列复制（列由 InitializePartsGrid 用代码创建，全部列按列集合顺序拷过来；
             // 「行号」列就在最后，随后交给 RenumberRows 统一重排，所以不用单独处理）
             object[] values = new object[dgvParts.Columns.Count];
 
@@ -1783,6 +2006,8 @@ namespace MSIFAITOOLS
                 part.WidthMax = GetCellText(row, "colWidthMax");
                 part.UsageKind = GetCellText(row, "colUsageKind");
                 part.SpecialNote = GetCellText(row, "colSpecialNote");
+                part.Mitokomi = GetCellText(row, MitokomiColumnName);
+                part.CutFormula = GetCellText(row, CutFormulaColumnName);
                 part.Remark = GetCellText(row, "colRemark");
 
                 if (origin != null)
@@ -1790,11 +2015,14 @@ namespace MSIFAITOOLS
                     // 未修改的行沿用原来的来源与登录时间
                     part.SourceKind = origin.SourceKind ?? string.Empty;
                     // 「参照元」：
-                    //   · 基本図 的行 = 部品表「備考」的参照先（画面可以改，改了就按画面值登录）；
+                    //   · 基本図 的行 = 部品表「備考」的参照先、加工図 的行 = 画面「参照先」
+                    //     （画面可以改，改了就按画面值登录）；
                     //   · 其它行不取画面上的值（画面上可以手工编辑，只影响「保存 Excel」导出）：
                     //     登录数据库时由仓储统一按「図番」前 10 位覆盖，
                     //     见 PartBasicInfoRepository.BindInsertParameters
                     part.SourceTag = string.Equals(origin.SourceKind, PartSourceKind.CmdBasic,
+                        StringComparison.Ordinal) ||
+                        string.Equals(origin.SourceKind, PartSourceKind.CmdMachining,
                         StringComparison.Ordinal)
                         ? GetCellText(row, SourceTagColumnName)
                         : origin.SourceTag ?? string.Empty;
@@ -1907,16 +2135,35 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 按列名把 <see cref="ExportNumericColumnHeaders"/> 映射成 <see cref="ExportColumnHeaders"/>
-        /// 的下标（找不到的列名直接跳过；顺序与声明顺序一致）。
+        /// 按列名把 <see cref="ExportNumericColumnHeaders"/> 映射成 <paramref name="headers"/>（导出表头）的下标
+        /// （找不到的列名直接跳过；顺序与声明顺序一致）。
+        /// <para>
+        /// 表头集合随图纸分类变（加工図 用 <see cref="ExportMachiningColumnHeaders"/>），所以要把当前用的
+        /// 表头数组传进来（字段初始化的 <see cref="ExportNumericColumnIndexes"/> 只对应默认那一套）。
+        /// </para>
         /// </summary>
-        private static int[] ResolveExportNumericColumnIndexes()
+        private static int[] ResolveExportNumericColumnIndexes(IList<string> headers)
         {
             List<int> indexes = new List<int>(ExportNumericColumnHeaders.Length);
 
+            if (headers == null)
+            {
+                return indexes.ToArray();
+            }
+
             for (int index = 0; index < ExportNumericColumnHeaders.Length; index++)
             {
-                int columnIndex = Array.IndexOf(ExportColumnHeaders, ExportNumericColumnHeaders[index]);
+                int columnIndex = -1;
+
+                for (int i = 0; i < headers.Count; i++)
+                {
+                    if (string.Equals(headers[i], ExportNumericColumnHeaders[index], StringComparison.Ordinal))
+                    {
+                        columnIndex = i;
+
+                        break;
+                    }
+                }
 
                 if (columnIndex >= 0)
                 {
@@ -1925,6 +2172,35 @@ namespace MSIFAITOOLS
             }
 
             return indexes.ToArray();
+        }
+
+        /// <summary>
+        /// <see cref="ResolveExportNumericColumnIndexes(IList{string})"/> 的无参版本（默认列清单，字段初始化用）。
+        /// </summary>
+        private static int[] ResolveExportNumericColumnIndexes()
+        {
+            return ResolveExportNumericColumnIndexes(ExportColumnHeaders);
+        }
+
+        /// <summary>
+        /// 当前图纸分类下的导出列清单（画面列名）：<b>加工図</b> → <see cref="ExportMachiningColumnNames"/>
+        /// （含 見込み / 切断公式），其它图纸 → <see cref="ExportColumnNames"/>。
+        /// </summary>
+        private string[] ResolveExportColumnNames()
+        {
+            return IsMachiningDrawing() ? ExportMachiningColumnNames : ExportColumnNames;
+        }
+
+        /// <summary>当前图纸分类下的导出表头（与 <see cref="ResolveExportColumnNames"/> 一一对应）。</summary>
+        private string[] ResolveExportColumnHeaders()
+        {
+            return IsMachiningDrawing() ? ExportMachiningColumnHeaders : ExportColumnHeaders;
+        }
+
+        /// <summary>当前图纸分类下的导出列宽（与 <see cref="ResolveExportColumnHeaders"/> 一一对应）。</summary>
+        private double[] ResolveExportColumnWidths()
+        {
+            return IsMachiningDrawing() ? ExportMachiningColumnWidths : ExportColumnWidths;
         }
 
         /// <summary>「保存 Excel」：把画面当前内容导出成 <c>a_&lt;図番&gt;.xlsx</c>（要領図 时 <c>y_&lt;図番&gt;.xlsx</c>）。</summary>
@@ -1979,6 +2255,11 @@ namespace MSIFAITOOLS
 
             dgvParts.EndEdit();
 
+            // 加工図 用专用列清单（含 見込み / 切断公式），其它图纸用 ExportColumnNames
+            string[] exportColumns = ResolveExportColumnNames();
+            string[] exportHeaders = ResolveExportColumnHeaders();
+            double[] exportWidths = ResolveExportColumnWidths();
+
             List<string[]> rows = new List<string[]>();
 
             foreach (DataGridViewRow row in dgvParts.Rows)
@@ -1988,11 +2269,11 @@ namespace MSIFAITOOLS
                     continue;
                 }
 
-                string[] values = new string[ExportColumnNames.Length];
+                string[] values = new string[exportColumns.Length];
 
-                for (int index = 0; index < ExportColumnNames.Length; index++)
+                for (int index = 0; index < exportColumns.Length; index++)
                 {
-                    values[index] = GetCellText(row, ExportColumnNames[index]);
+                    values[index] = GetCellText(row, exportColumns[index]);
                 }
 
                 rows.Add(values);
@@ -2027,8 +2308,8 @@ namespace MSIFAITOOLS
 
             try
             {
-                XlsxSheetWriter.WriteSheet(filePath, ResolveExcelSheetName(), ExportColumnHeaders, rows,
-                    ExportColumnWidths, ExportNumericColumnIndexes);
+                XlsxSheetWriter.WriteSheet(filePath, ResolveExcelSheetName(), exportHeaders, rows,
+                    exportWidths, ResolveExportNumericColumnIndexes(exportHeaders));
             }
             catch (IOException ex)
             {
@@ -2090,35 +2371,59 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
+        /// 当前画面是否按「加工図」处理：主画面传来的分类是 加工図，或分类未知但表格里全是
+        /// <see cref="PartSourceKind.CmdMachining"/> 的行（单独打开画面时的兜底）。
+        /// 与 <see cref="IsInstructionDrawing"/> 判法一致；导出目录 / 文件名前缀 / 工作表名 / 导出列清单都按它切换。
+        /// </summary>
+        private bool IsMachiningDrawing()
+        {
+            return _drawingCategory == PdfCategory.Machining ||
+                (_drawingCategory == PdfCategory.Unknown && ResolveBaseTitle() == MachiningTitleText);
+        }
+
+        /// <summary>
         /// 导出目录的二级子文件夹名：要領図 → <see cref="ExportInstructionDrawingFolderName"/>，
+        /// 加工図 → <see cref="ExportMachiningDrawingFolderName"/>，
         /// 其它图纸 → <see cref="ExportDrawingFolderName"/>（与以前的导出位置完全一样）。
         /// </summary>
         private string ResolveExcelDrawingFolderName()
         {
-            return IsInstructionDrawing()
-                ? ExportInstructionDrawingFolderName
-                : ExportDrawingFolderName;
+            if (IsInstructionDrawing())
+            {
+                return ExportInstructionDrawingFolderName;
+            }
+
+            return IsMachiningDrawing() ? ExportMachiningDrawingFolderName : ExportDrawingFolderName;
         }
 
         /// <summary>
         /// 导出文件名前缀：要領図 → <see cref="ExportInstructionFileNamePrefix"/>（<c>y_</c>），
+        /// 加工図 → <see cref="ExportMachiningFileNamePrefix"/>（<c>m_</c>），
         /// 其它图纸 → <see cref="ExportFileNamePrefix"/>（<c>a_</c>）。
         /// </summary>
         private string ResolveExcelFileNamePrefix()
         {
-            return IsInstructionDrawing()
-                ? ExportInstructionFileNamePrefix
-                : ExportFileNamePrefix;
+            if (IsInstructionDrawing())
+            {
+                return ExportInstructionFileNamePrefix;
+            }
+
+            return IsMachiningDrawing() ? ExportMachiningFileNamePrefix : ExportFileNamePrefix;
         }
 
+
         /// <summary>
-        /// 导出工作表名：要領図 → 「要領図」，其它图纸 → 「アセンブリ図」（<see cref="ExportSheetName"/>）。
+        /// 导出工作表名：要領図 → 「要領図」，加工図 → 「加工図」
+        /// （<see cref="ExportMachiningSheetName"/>），其它图纸 → 「アセンブリ図」（<see cref="ExportSheetName"/>）。
         /// </summary>
         private string ResolveExcelSheetName()
         {
-            return IsInstructionDrawing()
-                ? ExportInstructionSheetName
-                : ExportSheetName;
+            if (IsInstructionDrawing())
+            {
+                return ExportInstructionSheetName;
+            }
+
+            return IsMachiningDrawing() ? ExportMachiningSheetName : ExportSheetName;
         }
 
         /// <summary>用资源管理器打开指定文件夹（失败只提示，不抛出）。</summary>
@@ -2573,10 +2878,14 @@ namespace MSIFAITOOLS
         ///     标题也一直是「基本図部品基本情報」；</item>
         ///   <item>分类是<b>要領図</b>（<see cref="PdfCategory.Instruction"/>）→ <see cref="InstructionTitleText"/>
         ///     （同样与有没有行无关）；</item>
+        ///   <item>分类是<b>加工図</b>（<see cref="PdfCategory.Machining"/>）→ <see cref="MachiningTitleText"/>
+        ///     （同样与有没有行无关）；</item>
         ///   <item>分类未知（单独打开画面 / 旧调用）时看表格：有行且<b>全部</b>是基本図 的行
         ///     （数据来源 = <see cref="PartSourceKind.CmdBasic"/>）→ <see cref="BasicTitleText"/>；
         ///     有行且<b>全部</b>是要領図 的行（数据来源 = <see cref="PartSourceKind.CmdYoryo"/>）→
-        ///     <see cref="InstructionTitleText"/>；</item>
+        ///     <see cref="InstructionTitleText"/>；
+        ///     有行且<b>全部</b>是加工図 的行（数据来源 = <see cref="PartSourceKind.CmdMachining"/>）→
+        ///     <see cref="MachiningTitleText"/>；</item>
         ///   <item>其余 → <see cref="TitleText"/>（アッセンブリ図；没有行 / 混合来源时也用它）。</item>
         /// </list>
         /// </summary>
@@ -2592,6 +2901,11 @@ namespace MSIFAITOOLS
                 return InstructionTitleText;
             }
 
+            if (_drawingCategory == PdfCategory.Machining)
+            {
+                return MachiningTitleText;
+            }
+
             // 明确是アッセンブリ図 等其它分类时不再按行来源猜：即使这张图暂时只有要領図 行，
             // 标题也保持该分类的默认标题（行来源判定只用于分类未知的旧调用）
             if (_drawingCategory != PdfCategory.Unknown)
@@ -2602,6 +2916,7 @@ namespace MSIFAITOOLS
             bool hasRow = false;
             bool allBasic = true;
             bool allInstruction = true;
+            bool allMachining = true;
 
             foreach (DataGridViewRow row in dgvParts.Rows)
             {
@@ -2623,6 +2938,11 @@ namespace MSIFAITOOLS
                 {
                     allInstruction = false;
                 }
+
+                if (!string.Equals(sourceKind, PartSourceKind.CmdMachining, StringComparison.Ordinal))
+                {
+                    allMachining = false;
+                }
             }
 
             if (!hasRow)
@@ -2635,7 +2955,12 @@ namespace MSIFAITOOLS
                 return BasicTitleText;
             }
 
-            return allInstruction ? InstructionTitleText : TitleText;
+            if (allInstruction)
+            {
+                return InstructionTitleText;
+            }
+
+            return allMachining ? MachiningTitleText : TitleText;
         }
 
         /// <summary>设置「是否有未保存的修改」并刷新标题、统计标签。</summary>

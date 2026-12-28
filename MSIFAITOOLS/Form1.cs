@@ -1629,13 +1629,15 @@ namespace MSIFAITOOLS
             }
 
             // 后台线程只读快照，避免分析期间界面修改分类造成并发问题。
-            // 第 1 步同时处理「アッセンブリ図」「基本図」「要領図」（服务层再按分类分开，
-            // 见 PartAnalysisService.SelectAssemblyTargets / SelectBasicTargets / SelectInstructionTargets），
-            // 所以三种都要放进快照 —— 只放アッセンブリ図 的话，基本図 / 要領図 的 PDF 永远不入库，
+            // 第 1 步同时处理「アッセンブリ図」「基本図」「加工図」「要領図」（服务层再按分类分开，
+            // 见 PartAnalysisService.SelectAssemblyTargets / SelectBasicTargets / SelectMachiningTargets /
+            // SelectInstructionTargets），所以四种都要放进快照 —— 只放アッセンブリ図 的话，
+            // 基本図 / 加工図 / 要領図 的 PDF 永远不入库，
             // 【部品信息】打开它们时就会一行都没有（看起来像「没有数据」）。
             List<PdfClassification> snapshot = new List<PdfClassification>();
             int assemblyTargetCount = 0;
             int basicTargetCount = 0;
+            int machiningTargetCount = 0;
             int instructionTargetCount = 0;
 
             foreach (PdfClassification item in _classifications)
@@ -1647,6 +1649,7 @@ namespace MSIFAITOOLS
 
                 if (item.Category != PdfCategory.Assembly &&
                     item.Category != PdfCategory.Basic &&
+                    item.Category != PdfCategory.Machining &&
                     item.Category != PdfCategory.Instruction)
                 {
                     continue;
@@ -1666,6 +1669,10 @@ namespace MSIFAITOOLS
                 {
                     basicTargetCount++;
                 }
+                else if (item.Category == PdfCategory.Machining)
+                {
+                    machiningTargetCount++;
+                }
                 else
                 {
                     instructionTargetCount++;
@@ -1679,13 +1686,14 @@ namespace MSIFAITOOLS
                 stepKind != CmdAnalysisStepKind.MaintainTzJson)
             {
                 ShowMessage(
-                    UiText.F("【分类结果】中没有「{0}」/「{1}」/「{2}」的 PDF。\n\n" +
+                    UiText.F("【分类结果】中没有「{0}」/「{1}」/「{2}」/「{3}」的 PDF。\n\n" +
                              "请在【分类结果】页确认分类（分类由上游工具写入 PdfInfoList.txt）后再执行。",
                         PdfCategoryNames.Assembly, PdfCategoryNames.Basic,
-                        PdfCategoryNames.Instruction),
+                        PdfCategoryNames.Machining, PdfCategoryNames.Instruction),
                     "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 SetStatus("没有「" + PdfCategoryNames.Assembly + "」/「" + PdfCategoryNames.Basic +
-                    "」/「" + PdfCategoryNames.Instruction + "」，无需分析",
+                    "」/「" + PdfCategoryNames.Machining + "」/「" + PdfCategoryNames.Instruction +
+                    "」，无需分析",
                     Color.FromArgb(239, 108, 0));
                 return false;
             }
@@ -1706,9 +1714,10 @@ namespace MSIFAITOOLS
 
             AppendLog("==================================================", Color.FromArgb(90, 90, 90));
             AppendLog(UiText.F(
-                "{0} 开始：{1} 个 PDF（「{2}」{3} 个 / 「{4}」{5} 个 / 「{6}」{7} 个；不调用 AI：{8} + 要領図の部品情報）",
+                "{0} 开始：{1} 个 PDF（「{2}」{3} 个 / 「{4}」{5} 个 / 「{6}」{7} 个 / 「{8}」{9} 个；不调用 AI：{10} + 要領図の部品情報）",
                 actionName, snapshot.Count, PdfCategoryNames.Assembly, assemblyTargetCount,
                 PdfCategoryNames.Basic, basicTargetCount,
+                PdfCategoryNames.Machining, machiningTargetCount,
                 PdfCategoryNames.Instruction, instructionTargetCount, CmdPartAnalyzer.LtStep1FileName),
                 Color.FromArgb(120, 200, 255));
             AppendLog(CmdAnalysisSteps.DescribeRun(stepKind), Color.FromArgb(120, 200, 255));

@@ -419,6 +419,39 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
+        /// 从一览中挑出<b>「加工図」</b>（分类来自 PdfInfoList.txt，本画面不改判）。
+        /// <para>
+        /// 【CMD 分析】第 1 步除了アッセンブリ図 / 基本図 / 要領図 也处理加工図：加工図 的部品表
+        /// 要把「見込み表」（表头含「見込み」）与「不带标题的部品表」（部品名 末尾 = 見込み + 部品コード）
+        /// 反序配对（见 <see cref="CmdMachiningPartAnalyzer"/>），入库后数据来源 = <see cref="PartSourceKind.CmdMachining"/>。
+        /// </para>
+        /// </summary>
+        public static List<PdfClassification> SelectMachiningTargets(IList<PdfClassification> classifications)
+        {
+            List<PdfClassification> targets = new List<PdfClassification>();
+
+            if (classifications == null)
+            {
+                return targets;
+            }
+
+            foreach (PdfClassification item in classifications)
+            {
+                if (item == null || string.IsNullOrEmpty(item.FilePath))
+                {
+                    continue;
+                }
+
+                if (item.Category == PdfCategory.Machining)
+                {
+                    targets.Add(item);
+                }
+            }
+
+            return targets;
+        }
+
+        /// <summary>
         /// 从一览中挑出<b>「要領図」</b>（分类来自 PdfInfoList.txt，本画面不改判）。
         /// <para>
         /// 【CMD 分析】第 1 步除了アッセンブリ図 / 基本図 也处理要領図：要領図 自身的部品表

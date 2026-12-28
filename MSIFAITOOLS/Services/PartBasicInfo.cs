@@ -34,6 +34,8 @@ namespace MSIFAITOOLS.Services
             HeightMax = string.Empty;
             WidthMin = string.Empty;
             WidthMax = string.Empty;
+            Mitokomi = string.Empty;
+            CutFormula = string.Empty;
             UsageKind = string.Empty;
             SpecialNote = string.Empty;
             VerifyStatus = PartVerifyStatus.NotChecked;
@@ -191,6 +193,23 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>W上限（特寸時使い分け表的 W 上限；没有这项数据时为空）。数据库列名 = W上限。</summary>
         public string WidthMax { get; set; }
+
+        /// <summary>
+        /// 見込み（加工図 专用）：加工図 的「見込み表」（表头含「見込み」的那张表，如
+        /// <c>見込み / a / b / c / ｄ</c>）第一列的値（<c>NC95</c> / <c>NC115</c> …）。数据库列名 = 見込み。
+        /// <para>
+        /// 由【CMD 分析】第 1 步的 <see cref="CmdMachiningPartAnalyzer"/> 与「不带标题的部品表」
+        /// （部品名 末尾 = 見込み、部品コード 一列）<b>反序</b>配对后写入（画面上也可手工改）。
+        /// 其它图纸（アッセンブリ図 / 基本図 / 要領図）没有这一列，留空。
+        /// </para>
+        /// </summary>
+        public string Mitokomi { get; set; }
+
+        /// <summary>
+        /// 切断公式（加工図 专用）：加工図 的「見込み表」里表头为「切断公式」的那一列的值
+        /// （没有这一列时留空，画面上手工填）。数据库列名 = 切断公式。
+        /// </summary>
+        public string CutFormula { get; set; }
 
         /// <summary>
         /// 使い分け（同一部品按品種 / 尺寸分用哪一个时的区分）。数据库列名 = 使い分け。
@@ -426,6 +445,21 @@ namespace MSIFAITOOLS.Services
         public const string CmdYoryo = "CMD分析・要領図";
 
         /// <summary>
+        /// 【CMD 分析】第 1 步：读<b>加工図</b> 的「見込み表」+「不带标题的部品表」（<see cref="CmdMachiningPartAnalyzer"/>）。
+        /// <para>
+        /// 数据同样来自 CadPartSplitter 落盘的原始表格 <c>tables\table_NN.csv</c>：
+        /// 表头含「見込み」的那张是見込み表（<c>見込み / a / b / c / ｄ</c> …），
+        /// 表題欄里没有表头、写着「部品名（末尾 = 見込み）+ 材質・規格 + 部品図番」的那几行是部品表；
+        /// 两张表行序相反，按<b>反序</b>一一配对（見込み 第 1 行 ↔ 部品表最后 1 行）。
+        /// </para>
+        /// <para>
+        /// 加工図 的行「参照元」与基本図 一样：画面/DB 上的「参照先」= 这一列的值（没有时就按
+        /// 図番 前 10 位兜底），见 <see cref="PartBasicInfoRepository"/> 的 <c>ResolveReferenceTagValue</c>。
+        /// </para>
+        /// </summary>
+        public const string CmdMachining = "CMD分析・加工図";
+
+        /// <summary>
         /// 【CMD 分析】第 4 步：读最前面那步生成的 <c>AiAppData\&lt;文件名&gt;\特注品.csv</c>
         /// （Excel 部品表；没有 CSV 时退回 <c>classify\特注品.json</c>），挂在装配图名下（<c>CmdTzPartCollector</c>）。
         /// <para>
@@ -447,7 +481,7 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>全部取值（说明 / 下拉用）。</summary>
         public static readonly string[] All =
-            new string[] { AiAnalysis, CmdAssembly, CmdBasic, CmdYoryo, CmdTz, Manual };
+            new string[] { AiAnalysis, CmdAssembly, CmdBasic, CmdMachining, CmdYoryo, CmdTz, Manual };
     }
 
     /// <summary>
@@ -476,6 +510,17 @@ namespace MSIFAITOOLS.Services
         /// </summary>
         public const string CmdBasic = "基本図";
 
+        /// <summary>
+        /// 【CMD 分析】第 1 步：<b>加工図</b> 自身的部品（見込み表 + 不带标题的部品表，
+        /// <see cref="PartSourceKind.CmdMachining"/> 的简称）。
+        /// <para>
+        /// 加工図 的行与基本図 一样：「参照元」列写的是画面上的「参照先」（没有时按図番 前 10 位兜底），
+        /// 所以内存里 <see cref="PartBasicInfo.SourceTag"/> 一开始留空，不能放这个简称；
+        /// 它只用于「数据来源」为空时的兜底判定 / 老数据回填。
+        /// </para>
+        /// </summary>
+        public const string CmdMachining = "加工図";
+
         /// <summary>【CMD 分析】阶段 B：要領図 的部品（<see cref="PartSourceKind.CmdYoryo"/> 的简称）。</summary>
         public const string CmdYoryo = "要領図";
 
@@ -493,7 +538,7 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>全部取值（说明 / 下拉用）。</summary>
         public static readonly string[] All =
-            new string[] { AiAnalysis, CmdAssembly, CmdBasic, CmdYoryo, CmdTz, Manual };
+            new string[] { AiAnalysis, CmdAssembly, CmdBasic, CmdMachining, CmdYoryo, CmdTz, Manual };
 
         /// <summary>把「数据来源」（<see cref="PartSourceKind"/>）换成对应的「来源标识」；不认识的返回空。</summary>
         public static string FromSourceKind(string sourceKind)
@@ -511,6 +556,11 @@ namespace MSIFAITOOLS.Services
             if (sourceKind == PartSourceKind.CmdBasic)
             {
                 return CmdBasic;
+            }
+
+            if (sourceKind == PartSourceKind.CmdMachining)
+            {
+                return CmdMachining;
             }
 
             if (sourceKind == PartSourceKind.AiAnalysis)
