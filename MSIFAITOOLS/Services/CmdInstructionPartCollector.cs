@@ -1146,6 +1146,166 @@ namespace MSIFAITOOLS.Services
                 path.EndsWith(LegacyYoryoPartFileName, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// 找出一张要領図 PDF 自己的全部 <c>02_要領図_部品機能情報.csv</c>（按页码升序）。
+        /// <para>
+        /// CadPartSplitter 的输出文件夹名是 PDF 文件名（<c>H453U10002要領図</c>），
+        /// 而 PDF 的図番只有 <c>H453U10002</c>，所以不能直接拼 <c>&lt;図番&gt;\02_…</c>：
+        /// 这里先看精确目录，再按「目录名以図番开头、后面不是半角字母 / 数字」找
+        /// （<see cref="FindPrefixedFolders"/>），并按下划线 + P + 数字解析页码
+        /// （<c>H453U10002要領図_P2</c> = 第 2 页）。
+        /// <b>同一页只取一个来源</b>：精确目录优先，避免旧分解结果和新分解结果同时存在时，
+        /// 同一页的 02 CSV 被读两次而在「页码 + 番号 + 部品コード」上产生重复行。
+        /// </para>
+        /// <para>
+        /// 返回的 <see cref="CmdPartSource.ScanHeader"/> = <c>false</c>（02 文件第 1 行就是表头），
+        /// 由 <see cref="CmdPartAnalyzer.Analyze"/> 按列名映射成部品明细。
+        /// </para>
+        /// </summary>
+        /// <param name="outputDirectory">分解输出根目录（&lt;PDF 文件夹&gt;\AiAppData）。</param>
+        /// <param name="drawingNo">要領図 的図番（PDF 文件名去扩展名）。</param>
+        public static List<CmdPartSource> LocateYoryoPartSources(string outputDirectory, string drawingNo)
+        {
+            List<CmdPartSource> sources = new List<CmdPartSource>();
+
+            if (string.IsNullOrWhiteSpace(outputDirectory) || string.IsNullOrWhiteSpace(drawingNo) ||
+                !Directory.Exists(outputDirectory))
+            {
+                return sources;
+            }
+
+            string stem = drawingNo.Trim();
+            HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<int> seenPages = new HashSet<int>();
+            List<string> folders = new List<string>();
+
+            // ① 精确目录：<输出根目录>\<図番>
+            string exactFolder = Path.Combine(outputDirectory, stem);
+
+            if (Directory.Exists(exactFolder))
+            {
+                folders.Add(exactFolder);
+            }
+
+            // ② 以図番开头的目录：H453U10002要領図 / H453U10002要領図_P2 / H453U10002_P2 …
+            folders.AddRange(FindPrefixedFolders(outputDirectory, stem));
+
+            foreach (string folder in folders)
+            {
+                string path = FindInFolder(folder, YoryoPartFileName);
+
+                if (path == null || !seenPaths.Add(path))
+                {
+                    continue;
+                }
+
+                int page = ParsePageSuffix(Path.GetFileName(folder), stem);
+
+                // 同一页只取一个来源：精确目录（<図番>）先加入，其次才是带分类名的目录
+                // （<図番>要領図 / <図番>要領図_P2）。旧分解结果和新分解结果同时存在时，
+                // 两种目录都会有同一页的 02 CSV —— 全部收进来会在同一「页码 + 番号 + 部品コード」
+                // 上产生重复行（写库时被唯一索引覆盖 / 拒绝）。
+                if (page > 0 && !seenPages.Add(page))
+                {
+                    continue;
+                }
+
+                sources.Add(new CmdPartSource(path, page));
+            }
+
+            sources.Sort(delegate(CmdPartSource left, CmdPartSource right)
+            {
+                int pageCompare = left.Page.CompareTo(right.Page);
+
+                return pageCompare != 0
+                    ? pageCompare
+                    : string.Compare(left.FilePath, right.FilePath, StringComparison.OrdinalIgnoreCase);
+            });
+
+            return sources;
+        }
+
+        /// <summary>
+        /// 找指定页码目录里的文件（<c>&lt;図番&gt;_P2\parts_info.json</c> 等）：
+        /// 先看精确目录，再按 <see cref="FindPrefixedFolders"/> 找带分类名的页目录
+        /// （<c>H453U10002要領図_P2</c>）。<paramref name="page"/> ≤ 1 时按第 1 页处理
+        /// （见 <see cref="LocateOutputFile"/>）。找不到返回 <c>null</c>。
+        /// </summary>
+        public static string LocatePageOutputFile(string outputDirectory, string drawingNo, int page,
+            string fileName)
+        {
+            if (page <= 1)
+            {
+                return LocateOutputFile(outputDirectory, drawingNo, fileName);
+            }
+
+            if (string.IsNullOrWhiteSpace(outputDirectory) || string.IsNullOrWhiteSpace(drawingNo) ||
+                string.IsNullOrWhiteSpace(fileName) || !Directory.Exists(outputDirectory))
+            {
+                return null;
+            }
+
+            string stem = drawingNo.Trim();
+            string pageFolderName = stem + "_P" + page.ToString();
+
+            // ① 精确的页目录：<输出根目录>\<図番>_P2
+            string direct = FindInFolder(Path.Combine(outputDirectory, pageFolderName), fileName);
+
+            if (direct != null)
+            {
+                return direct;
+            }
+
+            // ② 带分类名的页目录：<输出根目录>\<図番>要領図_P2
+            foreach (string folder in FindPrefixedFolders(outputDirectory, stem))
+            {
+                if (ParsePageSuffix(Path.GetFileName(folder), stem) != page)
+                {
+                    continue;
+                }
+
+                string path = FindInFolder(folder, fileName);
+
+                if (path != null)
+                {
+                    return path;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// 从目录名解析页码：<c>&lt;図番&gt;</c> / <c>&lt;図番&gt;要領図</c> = 第 1 页，
+        /// <c>…_P2</c> = 第 2 页。<paramref name="folderName"/> 不以 <paramref name="drawingNo"/> 开头时返回 0。
+        /// </summary>
+        private static int ParsePageSuffix(string folderName, string drawingNo)
+        {
+            if (string.IsNullOrWhiteSpace(folderName) || string.IsNullOrWhiteSpace(drawingNo))
+            {
+                return 0;
+            }
+
+            string name = folderName.Trim();
+            string stem = drawingNo.Trim();
+
+            if (!name.StartsWith(stem, StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            int index = name.LastIndexOf("_P", StringComparison.OrdinalIgnoreCase);
+
+            if (index < 0)
+            {
+                return 1;
+            }
+
+            int page;
+
+            return int.TryParse(name.Substring(index + 2), out page) && page > 1 ? page : 1;
+        }
+
         // ── CSV 读取（RFC 4180，与 CadPartSplitter 的 CsvFile 一致） ─────────
 
         /// <summary>

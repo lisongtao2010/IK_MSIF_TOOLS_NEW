@@ -4,7 +4,8 @@ namespace MSIFAITOOLS.Services
 {
     /// <summary>
     /// 从 PDF 表格（plu_table.txt）中提取的一条部品基本信息。
-    /// 字段与 SQLite 的「部品基本信息」表一一对应，一处改动需同步另一处。
+    /// 字段与 SQLite 的「部品基本信息」表一一对应，一处改动需同步另一处
+    /// （<see cref="RawRemark"/> 例外：只在分析过程中保存原始「備考」，不写数据库）。
     /// </summary>
     internal sealed class PartBasicInfo
     {
@@ -37,6 +38,7 @@ namespace MSIFAITOOLS.Services
             SpecialNote = string.Empty;
             VerifyStatus = PartVerifyStatus.NotChecked;
             Remark = string.Empty;
+            RawRemark = string.Empty;
             SourceKind = string.Empty;
             SourceTag = string.Empty;
             SourceFile = string.Empty;
@@ -305,19 +307,50 @@ namespace MSIFAITOOLS.Services
         /// <summary>坐标校验状态（取值见 <see cref="PartVerifyStatus"/>）。</summary>
         public string VerifyStatus { get; set; }
 
-        /// <summary>备注：坐标校验明细、AI 提示等。</summary>
+        /// <summary>
+        /// 备注：部品表「備考」的原文（基本図 的参照先）、坐标校验明细、AI 提示等。
+        /// 坐标校验不符时明细会<b>追加</b>在原文后面，不覆盖原文（原文另见 <see cref="RawRemark"/>）。
+        /// </summary>
         public string Remark { get; set; }
+
+        /// <summary>
+        /// 解析时的<b>原始「備考」</b>（还没有追加坐标校验明细 / 拆条标记）。
+        /// <para>
+        /// 【CMD 分析】读部品表时先原样放这里（<see cref="CmdPartAnalyzer.Analyze"/>）；
+        /// 基本図 的「備考 → 参照先」拆条只看这个值（<see cref="CmdPartAnalyzer.SplitReferenceTagRows"/>）。
+        /// 坐标校验不符时 <see cref="Remark"/> 会追加校验明细，若直接拿 <see cref="Remark"/> 解析，
+        /// 斜线分隔的参照先就会被校验文字破坏而不再拆条。
+        /// </para>
+        /// <para>
+        /// 只在本工具内存里用，<b>不写数据库</b>；从数据库读出的行这个值为空，
+        /// 拆条逻辑会退回看 <see cref="Remark"/>（已带「参照先分割：」标记的行不会重复拆）。
+        /// </para>
+        /// </summary>
+        public string RawRemark { get; set; }
 
         /// <summary>数据来源（取值见 <see cref="PartSourceKind"/>）：AI 分析 / CMD 分析・アッセンブリ図 / CMD 分析・要領図 / 手工追加。</summary>
         public string SourceKind { get; set; }
 
         /// <summary>
-        /// 参照元（数据库列名 = 参照元）。<b>写库时一律写成该行的「図番」</b>
+        /// 参照元（数据库列名 = 参照元）。
+        /// <para>
+        /// <b>アッセンブリ図 / 要領図 / 特注品.json / AI 分析 / 手工追加 的行</b>：写库时一律写成该行的「図番」
+        /// 前 <see cref="PartBasicInfoRepository.ReferenceTagLength"/> 位
         /// （<see cref="PartBasicInfoRepository.BindInsertParameters"/>；
-        /// 老数据库打开时 <see cref="PartBasicInfoRepository"/> 也会把旧值改成「図番」），
-        /// 所以数据库 / 画面上的「参照元」永远等于「図番」。
-        /// 这个属性在内存里保存的是来源简称（取值见 <see cref="PartSourceTag"/>：要領図 /
-        /// アッセンブリ図 / 特注品.json（旧简称 tz.json 也认）/ AI分析 / 手工追加），只作为「数据来源」为空时的兜底判定用。
+        /// 老数据库打开时 <see cref="PartBasicInfoRepository"/> 也会把旧值改成同样的前 10 位），
+        /// 所以数据库 / 画面上的「参照元」等于「図番」。这类行在内存里这个属性保存的是来源简称
+        /// （取值见 <see cref="PartSourceTag"/>），只作为「数据来源」为空时的兜底判定用。
+        /// </para>
+        /// <para>
+        /// <b>基本図 的行</b>（数据来源 = <see cref="PartSourceKind.CmdBasic"/>）：这个属性保存的是
+        /// 部品表「備考」列的<b>参照先</b>（省略的前缀已补全，如 <c>H310C10011</c>），
+        /// 写库时原样写入「参照元」，<b>不</b>改写成「図番」
+        /// （见 <see cref="PartBasicInfoRepository.BindInsertParameters"/> 的
+        /// <c>ResolveReferenceTagValue</c>）。備考 用斜线分隔时已按斜线拆成多条，
+        /// 每条一个参照先；<b>只有 1 个参照先时不拆条</b>，这个属性同样写那个值。
+        /// 備考 不是図番（如「取説」「下表参照」）时留空，写库时按「図番」前 10 位兜底
+        /// （见 <c>CmdPartAnalyzer</c> 的「備考 → 参照先」拆条规则）。
+        /// </para>
         /// </summary>
         public string SourceTag { get; set; }
 
@@ -372,6 +405,23 @@ namespace MSIFAITOOLS.Services
         /// <summary>【CMD 分析】阶段 A：读 01_アッセンブリ図_部品機能情報.csv（<c>CmdPartAnalyzer</c>）。</summary>
         public const string CmdAssembly = "CMD分析・アッセンブリ図";
 
+        /// <summary>
+        /// 【CMD 分析】第 1 步：读<b>基本図</b> 的部品表（<c>CmdPartAnalyzer</c>）。
+        /// <para>
+        /// 数据实际来自 CadPartSplitter 落盘的原始表格
+        /// <c>tables\table_NN.csv</c>（表头含「番号 + 部品名」的那张，见
+        /// <see cref="CmdPartAnalyzer.LocateTableSources"/>）；没有 <c>tables</c> 目录时
+        /// 才退回手工准备的 <see cref="CmdPartAnalyzer.BasicStep1FileName"/>。
+        /// </para>
+        /// <para>
+        /// 基本図 的部品表「備考」列写的是<b>参照先</b>（该部品参照的其它図番，如
+        /// <c>H310C10004/C10011/C10018</c>）：用斜线分隔时按斜线<b>拆成多条</b>，
+        /// 每条「参照元」= 一个参照先（省略的前缀补全），见
+        /// <c>CmdPartAnalyzer</c> 的「備考 → 参照先」拆条规则。
+        /// </para>
+        /// </summary>
+        public const string CmdBasic = "CMD分析・基本図";
+
         /// <summary>【CMD 分析】阶段 B：读 02_要領図_部品機能情報.csv，挂在装配图名下（<c>CmdInstructionPartCollector</c>）。</summary>
         public const string CmdYoryo = "CMD分析・要領図";
 
@@ -397,7 +447,7 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>全部取值（说明 / 下拉用）。</summary>
         public static readonly string[] All =
-            new string[] { AiAnalysis, CmdAssembly, CmdYoryo, CmdTz, Manual };
+            new string[] { AiAnalysis, CmdAssembly, CmdBasic, CmdYoryo, CmdTz, Manual };
     }
 
     /// <summary>
@@ -414,6 +464,17 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>【CMD 分析】阶段 A：装配图自身的部品表（<see cref="PartSourceKind.CmdAssembly"/> 的简称）。</summary>
         public const string CmdAssembly = "アッセンブリ図";
+
+        /// <summary>
+        /// 【CMD 分析】第 1 步：<b>基本図</b> 自身的部品表（<see cref="PartSourceKind.CmdBasic"/> 的简称）。
+        /// <para>
+        /// 基本図 的行「参照元」写的是部品表「備考」列的<b>参照先</b>（不是这个简称）：
+        /// 内存里 <see cref="PartBasicInfo.SourceTag"/> 保存补全后的参照先図番，
+        /// 写库时由 <c>PartBasicInfoRepository.BindInsertParameters</c> 原样写入「参照元」。
+        /// 这个简称只用于「数据来源」为空时的兜底判定 / 老数据回填。
+        /// </para>
+        /// </summary>
+        public const string CmdBasic = "基本図";
 
         /// <summary>【CMD 分析】阶段 B：要領図 的部品（<see cref="PartSourceKind.CmdYoryo"/> 的简称）。</summary>
         public const string CmdYoryo = "要領図";
@@ -432,7 +493,7 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>全部取值（说明 / 下拉用）。</summary>
         public static readonly string[] All =
-            new string[] { AiAnalysis, CmdAssembly, CmdYoryo, CmdTz, Manual };
+            new string[] { AiAnalysis, CmdAssembly, CmdBasic, CmdYoryo, CmdTz, Manual };
 
         /// <summary>把「数据来源」（<see cref="PartSourceKind"/>）换成对应的「来源标识」；不认识的返回空。</summary>
         public static string FromSourceKind(string sourceKind)
@@ -445,6 +506,11 @@ namespace MSIFAITOOLS.Services
             if (sourceKind == PartSourceKind.CmdAssembly)
             {
                 return CmdAssembly;
+            }
+
+            if (sourceKind == PartSourceKind.CmdBasic)
+            {
+                return CmdBasic;
             }
 
             if (sourceKind == PartSourceKind.AiAnalysis)

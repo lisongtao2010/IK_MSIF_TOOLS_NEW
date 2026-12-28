@@ -9,7 +9,8 @@ namespace MSIFAITOOLS.Services
     ///
     /// 判定规则（两边共用同一套，保证「校验状态」的含义一致）：
     ///   · 部品名 / 部品コード / 部品図番 必须出现在该条明细的页码上 → <see cref="PartVerifyStatus.Passed"/>；
-    ///   · 有任一项找不到（或只出现在其他页） → <see cref="PartVerifyStatus.Failed"/>，明细写进备注；
+    ///   · 有任一项找不到（或只出现在其他页） → <see cref="PartVerifyStatus.Failed"/>，明细追加进备注
+    ///     （不覆盖原有「備考」：基本図 的備考 是参照先，后面还要拆条）；
     ///   · 三项都是空值 / "-" / 「下表参照」之类的指示性文字 → <see cref="PartVerifyStatus.NotChecked"/>。
     /// </summary>
     internal static class PartCoordinateVerifier
@@ -84,7 +85,20 @@ namespace MSIFAITOOLS.Services
                 else
                 {
                     part.VerifyStatus = PartVerifyStatus.Failed;
-                    part.Remark = string.Join("；", problems.ToArray());
+
+                    // 追加校验明细，不覆盖原有「備考」：基本図 的「備考」是参照先，
+                    // 后面还要按斜线拆条（CmdPartAnalyzer.SplitReferenceTagRows），
+                    // 直接覆盖会把参照先整条丢掉。
+                    string problemsText = string.Join("；", problems.ToArray());
+                    string existingRemark = part.Remark ?? string.Empty;
+
+                    if (existingRemark.IndexOf(problemsText, StringComparison.Ordinal) < 0)
+                    {
+                        part.Remark = existingRemark.Length == 0
+                            ? problemsText
+                            : existingRemark + "；" + problemsText;
+                    }
+
                     failed++;
                 }
             }

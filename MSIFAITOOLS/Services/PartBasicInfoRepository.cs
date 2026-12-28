@@ -550,6 +550,7 @@ namespace MSIFAITOOLS.Services
         /// 补上「数据来源」列后，按「来源表格文件」把老数据的来源回填一次（只填空值）。
         /// 规则与写入时的取值一致：<c>02_要領図_部品機能情報.csv</c>（旧名 <c>LT_STEP2.csv</c>）→ 要領図；
         /// <c>01_アッセンブリ図_部品機能情報.csv</c>（旧名 <c>LT_STEP1.csv</c>）→ アッセンブリ図；
+        /// <c>01_基本図_部品機能情報.csv</c> / <c>tables\table_NN.csv</c> → 基本図；
         /// <c>plu_table.txt</c> → AI 分析。认不出来的（手工录入等）保持空。
         /// </summary>
         private void BackfillSourceKind(SQLiteTransaction transaction)
@@ -561,6 +562,12 @@ namespace MSIFAITOOLS.Services
             FillColumnBySourceFile(transaction, SourceKindColumnName, PartSourceKind.CmdAssembly,
                 CmdPartAnalyzer.LtStep1FileName,
                 CmdPartAnalyzer.LegacyLtStep1FileName);
+
+            // 基本図 的部品表：新分解结果是 tables\table_NN.csv，
+            // 老分解结果 / 手工准备的是 01_基本図_部品機能情報.csv（两种都认）
+            FillColumnBySourceFile(transaction, SourceKindColumnName, PartSourceKind.CmdBasic,
+                CmdPartAnalyzer.BasicStep1FileName,
+                CmdPartAnalyzer.TablesFolderName + "\\table_");
 
             FillColumnBySourceFile(transaction, SourceKindColumnName, PartSourceKind.AiAnalysis,
                 "plu_table.txt");
@@ -711,12 +718,10 @@ namespace MSIFAITOOLS.Services
             command.Parameters["@数量"].Value = part.Quantity;
             command.Parameters["@切断寸法"].Value = part.CutSize;
             command.Parameters["@部品コード"].Value = part.PartCode;
-            // 「参照元」= 该行的「図番」的前 10 位（不再写 要領図 / 特注品.json（旧简称 tz.json）之类的来源简称）。
-            // 図番 本身固定 10 位，PDF 文件名后面跟着的図面タイトル不算（见 ReferenceTagLength）。
-            // 来源分类看「数据来源」列（PartBasicInfo.SourceKind）。
-            command.Parameters["@参照元"].Value = string.IsNullOrWhiteSpace(drawingNo)
-                ? part.SourceTag ?? string.Empty
-                : ResolveReferenceTag(drawingNo);
+            // 「参照元」：基本図 的行写「備考」的参照先（已补全前缀，见 CmdPartAnalyzer 的拆条规则）；
+            // 其余行写该行「図番」的前 10 位（図番 本身固定 10 位，PDF 文件名后面跟着的図面タイトル不算，
+            // 见 ReferenceTagLength）。来源分类看「数据来源」列（PartBasicInfo.SourceKind）。
+            command.Parameters["@参照元"].Value = ResolveReferenceTagValue(part, drawingNo);
             command.Parameters["@H下限"].Value = part.HeightMin ?? string.Empty;
             command.Parameters["@H上限"].Value = part.HeightMax ?? string.Empty;
             command.Parameters["@W下限"].Value = part.WidthMin ?? string.Empty;
@@ -734,6 +739,35 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
+        /// 写库时的「参照元」：
+        /// <list type="bullet">
+        ///   <item><b>基本図 的行</b>（数据来源 = <see cref="PartSourceKind.CmdBasic"/>）：写
+        ///     <see cref="PartBasicInfo.SourceTag"/> 里的<b>参照先</b>（部品表「備考」列，已补全前缀）——
+        ///     这就是最终 Excel 的「参照先」；</item>
+        ///   <item>其余行（含基本図 但没有参照先的行）：写该行「図番」的前
+        ///     <see cref="ReferenceTagLength"/> 位（<see cref="ResolveReferenceTag"/>）；図番 为空时原样写
+        ///     <see cref="PartBasicInfo.SourceTag"/>。</item>
+        /// </list>
+        /// </summary>
+        private static string ResolveReferenceTagValue(PartBasicInfo part, string drawingNo)
+        {
+            // 基本図：「参照元」= 備考 的参照先（拆条时每条一个，见 CmdPartAnalyzer.SplitReferenceTagRows）
+            if (part != null &&
+                string.Equals(part.SourceKind, PartSourceKind.CmdBasic, StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(part.SourceTag))
+            {
+                return part.SourceTag.Trim();
+            }
+
+            if (string.IsNullOrWhiteSpace(drawingNo))
+            {
+                return part == null ? string.Empty : part.SourceTag ?? string.Empty;
+            }
+
+            return ResolveReferenceTag(drawingNo);
+        }
+
+        /// <summary>
         /// 「部材名」为空（NULL / 空串 / 只有空白）时返回 <see cref="PartBasicInfo.MemberNameFallback"/>＝「その他」，
         /// 否则返回去掉首尾空白的原值。写库前统一走这里，保证画面上不会出现空的「部材名」。
         /// </summary>
@@ -747,11 +781,14 @@ namespace MSIFAITOOLS.Services
         /// <summary>
         /// 把已有数据对齐到「参照元 = 図番 的前 10 位」「部材名 空 → その他」（可重复执行，第二次不会再改任何行）：
         /// <list type="number">
-        ///   <item>「参照元」不等于「図番 前 10 位」的行一律改成该行的「図番 前 10 位」——
+        ///   <item>「参照元」不等于「図番 前 10 位」的行改成该行的「図番 前 10 位」——
         ///         以前这里写的是 要領図 / アッセンブリ図 / 特注品.json（旧简称 tz.json）之类的来源简称，
         ///         后来改成整条図番（PDF 文件名去扩展名，带着図面タイトル），
         ///         现在只留前 10 位（図番 本身的位数，见 <see cref="ReferenceTagLength"/>）；
         ///         来源分类看「数据来源」列；</item>
+        ///   <item><b>基本図 的行</b>（数据来源 = <see cref="PartSourceKind.CmdBasic"/>）的「参照元」
+        ///         是部品表「備考」的<b>参照先</b>（如 <c>H310C10011</c>），<b>不</b>改成図番；
+        ///         只有参照元为空时才补成図番前 10 位；</item>
         ///   <item>「部材名」为 NULL / 空串 / 只有空白的行补成 <see cref="PartBasicInfo.MemberNameFallback"/>。</item>
         /// </list>
         /// 发生在 <see cref="EnsureSchema"/> 里，所以老数据库一打开就对齐，画面上不会再看到旧值。
@@ -762,8 +799,12 @@ namespace MSIFAITOOLS.Services
             string drawingNoPrefix = "SUBSTR(IFNULL([" + DrawingNoColumnName + "], ''), 1, " +
                 ReferenceTagLength.ToString(CultureInfo.InvariantCulture) + ")";
 
+            // 基本図 的行「参照元」= 部品表「備考」的参照先（不是図番），不能被覆盖：
+            // 只把「参照元 ≠ 図番前 10 位」且「不是（基本図 且参照元非空）」的行对齐
             Execute("UPDATE [" + TableName + "] SET [" + SourceTagColumnName + "] = " + drawingNoPrefix +
-                " WHERE IFNULL([" + SourceTagColumnName + "], '') <> " + drawingNoPrefix + ";", transaction);
+                " WHERE IFNULL([" + SourceTagColumnName + "], '') <> " + drawingNoPrefix +
+                " AND (IFNULL([" + SourceKindColumnName + "], '') <> '" + PartSourceKind.CmdBasic +
+                "' OR IFNULL(TRIM([" + SourceTagColumnName + "]), '') = '');", transaction);
 
             Execute("UPDATE [" + TableName + "] SET [" + MemberNameColumnName + "] = '" +
                 PartBasicInfo.MemberNameFallback + "' WHERE IFNULL(TRIM(REPLACE([" +

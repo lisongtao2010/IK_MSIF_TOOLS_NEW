@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Text;
 using System.Windows.Forms;
 using MSIFAITOOLS.Services;
 
@@ -70,18 +71,25 @@ namespace MSIFAITOOLS
     ///    ①② 是同一批推荐项：① 排在前面，② 里和 ① 重复的（不分全角 / 半角）只留一个。
     ///    SQL Server 连不上时改读<b>本机表</b>（SQLite <c>DL_BuhinBuzaiMapping</c>，与服务器那张同名），
     ///    所以现场断网也有推荐项（状态行会写一句「用的是本机缓存」）；
-    /// ③ 这一行的「部品名」在置换表（SQL Server 表 <c>genpin.dbo.T_M_MergeName</c>）里的<b>表示部材名</b>
+    /// ③ 部材部品マスタ（<see cref="MemberPartCatalog.GetMemberNamesForPart"/>）里<b>部品名 一致</b>的部材名
+    ///    （基本図 没有部品CD 时的推荐项；同一个部品名 属于多个部材时全部列出）；
+    /// ④ 这一行的「部品名」在置换表（SQL Server 表 <c>genpin.dbo.T_M_MergeName</c>）里的<b>表示部材名</b>
     ///    （<c>MsifDevName</c> = 图面上的写法；同一个部材的其它叫法也一起列出来，
     ///    见 <see cref="MemberNameReplacementCatalog.GetDisplayNames"/>）——
     ///    面板里显示、写进单元格的都是这种写法，<b>不会</b>换成原部材名（<c>GenpinName</c>）；
-    /// ④ 「部材名」单元格现在的值（拆开 <c>|</c>，方便改回原值）；
-    /// ⑤ 部材部品マスタ（<see cref="MemberPartCatalog.MemberNames"/>）里的部材名 一览。
-    /// ①～③ 的数据在主画面打开时已经整表读进内存，点「部材名」时<b>只查内存，不连数据库</b>；
-    /// ⑤ 的部材部品マスタ 也在主画面打开时读好，窗口打开时不再读盘。
+    /// ⑤ 「部材名」单元格现在的值（拆开 <c>|</c>，方便改回原值）；
+    /// ⑥ 部材部品マスタ（<see cref="MemberPartCatalog.MemberNames"/>）里的部材名 一览，
+    ///    以及部材 mapping（<see cref="BuhinBuzaiMappingCatalog.BuzaiNames"/>）里的部材名 一览
+    ///    （后者只为让检索框按部品名 能筛到所有部材名）。
+    /// ①～④ 的数据在主画面打开时已经整表读进内存，点「部材名」时<b>只查内存，不连数据库</b>；
+    /// ⑥ 的部材部品マスタ 也在主画面打开时读好，窗口打开时不再读盘。
     /// </para>
     ///
     /// <para>
-    /// <b>过滤 / 手工输入</b>：顶部输入框打字就按关键字过滤（<c>↑</c> / <c>↓</c> 换候选项）；
+    /// <b>过滤 / 手工输入</b>：顶部输入框打字就按关键字过滤（<c>↑</c> / <c>↓</c> 换候选项）——
+    /// <b>部材名</b> 或它用到的<b>部品名</b>（部材部品マスタ / 部材 mapping）里包含关键字都算命中，
+    /// 所以基本図 没有部品CD 时，输入部品名 也能筛出用到这个部品的部材名
+    /// （见 <see cref="MatchesFilter"/>）。
     /// 列表里没有的名字直接打在输入框里按 <c>Enter</c> 写入
     /// （输入框是空的时按 <c>Enter</c> 会先确认是否清空这一格）。
     /// 想把数字当关键字打时，按住 <c>Ctrl</c> 再按数字。
@@ -124,8 +132,8 @@ namespace MSIFAITOOLS
         private static readonly Color PreviewEmptyColor = Color.FromArgb(217, 48, 37);
 
         /// <summary>
-        /// 全部候选项（推荐项在前：部材 mapping 的部材名 → 表示部材名，其次是这一格现在的值，
-        /// 最后是部材部品マスタ 的部材名；去重后保持这个顺序）。
+        /// 全部候选项（推荐项在前：部材 mapping 的部材名 → 部材部品マスタ 的部材名 → 表示部材名，
+        /// 其次是这一格现在的值，最后是部材部品マスタ 的部材名 一览；去重后保持这个顺序）。
         /// </summary>
         private readonly List<string> _items = new List<string>();
 
@@ -134,6 +142,16 @@ namespace MSIFAITOOLS
         /// 分页就是按这一份切出每页最多 <see cref="PageSize"/> 项（每翻一页起点前进 <see cref="PageStep"/> 项）。
         /// </summary>
         private readonly List<string> _filtered = new List<string>();
+
+        /// <summary>
+        /// 每个候选项的检索文字（<see cref="MemberPartCatalogLoader.NormalizeKey"/> 规整后）：
+        /// 部材名本身 + 它用到的部品名（部材部品マスタ / 部材 mapping 两张表），用 <c>\n</c> 连接。
+        /// 检索框里输入<b>部品名</b> 也能筛出对应的部材名
+        /// （基本図 没有部品CD，只能按部品名 找部材）。
+        /// 由 <see cref="RebuildSearchTexts"/> 在 <see cref="LoadItems"/> 之后重建。
+        /// </summary>
+        private readonly Dictionary<string, string> _searchTexts =
+            new Dictionary<string, string>(StringComparer.Ordinal);
 
         /// <summary>现在显示的是第几页（从 0 开始；0 = 第 1～20 项，1 = 第 11～30 项）。</summary>
         private int _pageIndex;
@@ -157,8 +175,9 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 这次要写入的那一行的「部品名」（<c>colPartName</c>）：用它去
-        /// ① 部材 mapping（<see cref="BuhinBuzaiMappingCatalog.GetRecommendedBuzaiNames"/> 的第 2 段）和
-        /// ② 置换表 <c>T_M_MergeName</c>（<see cref="MemberNameReplacementCatalog.GetDisplayNames"/>，
+        /// ① 部材 mapping（<see cref="BuhinBuzaiMappingCatalog.GetRecommendedBuzaiNames"/> 的第 2 段）、
+        /// ② 部材部品マスタ（<see cref="MemberPartCatalog.GetMemberNamesForPart"/>）和
+        /// ③ 置换表 <c>T_M_MergeName</c>（<see cref="MemberNameReplacementCatalog.GetDisplayNames"/>，
         ///    表示部材名 <c>MsifDevName</c>）查推荐项。主画面换了目标行时由 <see cref="SetTarget"/> 更新；
         /// 空串 = 那一行没填部品名。
         /// </summary>
@@ -172,9 +191,11 @@ namespace MSIFAITOOLS
         private string _partCode = string.Empty;
 
         /// <summary>
-        /// 这一行的推荐项（顺序 = 部品CD 一致的部材名 → 部品名 一致的部材名 → 表示部材名；
+        /// 这一行的推荐项（顺序 = 部品CD 一致的部材名 → 部品名 一致的部材名
+        /// → 部材部品マスタ 的部材名 → 表示部材名；
         /// 由 <see cref="LoadMappingTargets"/> 从内存里的
-        /// <see cref="BuhinBuzaiMappingCatalog"/> / <see cref="MemberNameReplacementCatalog"/> 取出，
+        /// <see cref="BuhinBuzaiMappingCatalog"/> / <see cref="MemberPartCatalog"/> /
+        /// <see cref="MemberNameReplacementCatalog"/> 取出，
         /// 点「部材名」时<b>不连数据库</b>）。
         /// </summary>
         private string[] _mappingTargets = new string[0];
@@ -224,7 +245,8 @@ namespace MSIFAITOOLS
         /// <summary>
         /// 创建「选择部材名」窗口，并同时给出这一行的<b>部品名</b> 和<b>部品コード</b>：
         /// 推荐项按 ① 部品CD 一致的部材名（部材 mapping）→ ② 部品名 一致的部材名
-        /// → ③ 表示部材名（置换表 <c>MsifDevName</c>）的顺序排，第 1 号候选就是这一行按 1 写入的值。
+        /// → ③ 部材部品マスタ 的部材名 → ④ 表示部材名（置换表 <c>MsifDevName</c>）的顺序排，
+        /// 第 1 号候选就是这一行按 1 写入的值。
         /// </summary>
         /// <param name="catalog">部材部品マスタ（可为 <c>null</c>：候选列表只剩推荐项和原值）。</param>
         /// <param name="currentValue">「部材名」单元格当前的值（<c>|</c> 分开的多项会拆开加进候选）。</param>
@@ -251,7 +273,7 @@ namespace MSIFAITOOLS
             _partCode = partCode == null ? string.Empty : partCode.Trim();
 
             UiLocalization.SetToolTip(_hintToolTip, txtFilter,
-                "输入关键字过滤部材名；按 1～9（0 = 第 10 项）写入本页左列；←→ 移动选中项，↑↓ 换候选项，Enter 写入。\n" +
+                "输入关键字过滤部材名 / 部品名（基本図 没有部品CD，可输入部品名 找部材）；按 1～9（0 = 第 10 项）写入本页左列；←→ 移动选中项，↑↓ 换候选项，Enter 写入。\n" +
                 "每页 20 项（两列 × 10 行），翻页前进 10 项（第 2 页从第 11 项开始）：PageUp / PageDown（或 ↑↓ 走到页首 / 页尾、鼠标滚轮、底部 ‹ ›）翻页。");
             UiLocalization.SetToolTip(_hintToolTip, btnPrevPage, "上一页（PageUp / 滚轮往上 / 在页首再按 ↑）");
             UiLocalization.SetToolTip(_hintToolTip, btnNextPage, "下一页（PageDown / 滚轮往下 / 在页尾再按 ↓）");
@@ -320,6 +342,8 @@ namespace MSIFAITOOLS
         ///   <item><see cref="BuhinBuzaiMappingCatalog.GetRecommendedBuzaiNames"/>：
         ///     部品不材 mapping 里<b>部品CD 一致</b>的部材名（这条部品实际用过的部材，最可信），
         ///     接着是<b>部品名 一致</b>的部材名（部品CD 没登记时的退路），<b>重复的只留一个</b>；</item>
+        ///   <item><see cref="MemberPartCatalog.GetMemberNamesForPart"/>：
+        ///     部材部品マスタ 里<b>部品名 一致</b>的部材名（基本図 没有部品CD 时的推荐项）；</item>
         ///   <item><see cref="MemberNameReplacementCatalog.GetDisplayNames"/>：
         ///     置换表 <c>T_M_MergeName</c> 里的<b>表示部材名</b>（<c>MsifDevName</c>，
         ///     同一个部材的其它叫法也一起列出）。</item>
@@ -353,6 +377,13 @@ namespace MSIFAITOOLS
             {
                 // 画面打开时没连上 MSIF 库（本机表里也没有）→ 没有「以前用过的部材名」，但仍然可以用下面的候选
                 _buzaiError = BuhinBuzaiMappingCatalog.LastError;
+            }
+
+            // 部材部品マスタ（部材名 → 部品名）：按部品名 反查它所属的部材名 ——
+            // 基本図 没有部品CD，部材 mapping 里也未必有记录时，这一段仍能给出推荐项
+            if (_catalog != null && _partName.Length > 0)
+            {
+                AppendTargets(_catalog.GetMemberNamesForPart(_partName));
             }
 
             // 置换表的表示部材名（MsifDevName）
@@ -513,8 +544,9 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 组装候选项：推荐项（部品CD / 部品名 一致的部材名 → 表示部材名）→ 原值拆出来的项
-        /// → 部材部品マスタ 的部材名（去重后保持这个顺序）。
+        /// 组装候选项：推荐项（部品CD / 部品名 一致的部材名 → 部材部品マスタ 的部材名 → 表示部材名）
+        /// → 原值拆出来的项 → 部材部品マスタ 的部材名 一览 → 部材 mapping 的部材名 一览
+        /// （去重后保持这个顺序；后两段是为了让检索框按部品名 能筛到所有部材名）。
         /// <para>
         /// 各来源都<b>原样</b>加入（不再按置换表换成 <c>GenpinName</c>）：面板里看到什么、写进单元格的
         /// 就是什么，保存时也是原值（见 <see cref="PartBasicInfo.SetMemberNameFromInput"/>）。
@@ -540,6 +572,77 @@ namespace MSIFAITOOLS
                 foreach (string memberName in _catalog.MemberNames)
                 {
                     AddItem(memberName);
+                }
+            }
+
+            // 部材 mapping 里的部材名（部材部品マスタ 里没有、但 mapping 表里有的部材名）：
+            // 也放进候选项，检索框输入部品名 时才能筛到它们（基本図 没有部品CD 时的检索范围）
+            if (BuhinBuzaiMappingCatalog.IsLoaded)
+            {
+                foreach (string memberName in BuhinBuzaiMappingCatalog.BuzaiNames)
+                {
+                    AddItem(memberName);
+                }
+            }
+
+            // 候选项变了 → 重建「部材名 + 部品名」的检索文字（检索框按部品名 也能筛）
+            RebuildSearchTexts();
+        }
+
+        /// <summary>
+        /// 重建 <see cref="_searchTexts"/>：每个候选项一条，值 = 部材名 + 它用到的部品名
+        /// （部材部品マスタ 的 <see cref="MemberPartCatalog.GetPartNames"/> 与
+        /// 部材 mapping 的 <see cref="BuhinBuzaiMappingCatalog.GetBuhinNamesByBuzaiName"/>），
+        /// 全部用 <see cref="MemberPartCatalogLoader.NormalizeKey"/> 规整后用 <c>\n</c> 连接。
+        /// <para>
+        /// 这样检索框里输入<b>部品名</b> 也能筛出对应的部材名
+        /// （基本図 没有部品CD，用户手上只有部品名）。
+        /// 只在 <see cref="LoadItems"/> 之后调用一次；过滤时只做字符串 <c>IndexOf</c>，不再查表。
+        /// </para>
+        /// </summary>
+        private void RebuildSearchTexts()
+        {
+            _searchTexts.Clear();
+
+            foreach (string item in _items)
+            {
+                string key = MemberPartCatalogLoader.NormalizeKey(item);
+
+                if (key.Length == 0 || _searchTexts.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                StringBuilder builder = new StringBuilder(key);
+
+                if (_catalog != null)
+                {
+                    AppendSearchTexts(builder, _catalog.GetPartNames(item));
+                }
+
+                AppendSearchTexts(builder, BuhinBuzaiMappingCatalog.GetBuhinNamesByBuzaiName(item));
+
+                _searchTexts.Add(key, builder.ToString());
+            }
+        }
+
+        /// <summary>把一组部品名（规整后）追加到检索文字里（空值不加）。</summary>
+        /// <param name="builder">检索文字（已含部材名）。</param>
+        /// <param name="partNames">部品名一览（可为 <c>null</c>）。</param>
+        private static void AppendSearchTexts(StringBuilder builder, IList<string> partNames)
+        {
+            if (partNames == null || partNames.Count == 0)
+            {
+                return;
+            }
+
+            foreach (string partName in partNames)
+            {
+                string partKey = MemberPartCatalogLoader.NormalizeKey(partName);
+
+                if (partKey.Length > 0)
+                {
+                    builder.Append('\n').Append(partKey);
                 }
             }
         }
@@ -595,8 +698,7 @@ namespace MSIFAITOOLS
 
             foreach (string item in _items)
             {
-                if (filterKey.Length > 0 &&
-                    MemberPartCatalogLoader.NormalizeKey(item).IndexOf(filterKey, StringComparison.Ordinal) < 0)
+                if (!MatchesFilter(item, filterKey))
                 {
                     continue;
                 }
@@ -608,6 +710,35 @@ namespace MSIFAITOOLS
             _pageIndex = 0;
 
             ShowPage();
+        }
+
+        /// <summary>
+        /// 候选项是否匹配检索关键字：<b>部材名</b> 或它用到的<b>部品名</b> 里包含关键字就算命中
+        /// （检索文字见 <see cref="_searchTexts"/>；全部已规整，不分全角 / 半角、忽略空白 / 大小写）。
+        /// <para>
+        /// 基本図 没有部品CD，用户在检索框里输入部品名 时，靠这一段把用到该部品的部材名筛出来。
+        /// 关键字为空时全部命中（= 显示全部候选项）。
+        /// </para>
+        /// </summary>
+        /// <param name="item">候选项（部材名）。</param>
+        /// <param name="filterKey">规整后的检索关键字（空串 = 不过滤）。</param>
+        /// <returns>true = 这一项要显示。</returns>
+        private bool MatchesFilter(string item, string filterKey)
+        {
+            if (filterKey.Length == 0)
+            {
+                return true;
+            }
+
+            string searchText;
+
+            if (!_searchTexts.TryGetValue(MemberPartCatalogLoader.NormalizeKey(item), out searchText))
+            {
+                // 不在索引里（理论上不会发生：LoadItems 之后已经全部建好）→ 至少按部材名 匹配
+                searchText = MemberPartCatalogLoader.NormalizeKey(item);
+            }
+
+            return searchText.IndexOf(filterKey, StringComparison.Ordinal) >= 0;
         }
 
         /// <summary>

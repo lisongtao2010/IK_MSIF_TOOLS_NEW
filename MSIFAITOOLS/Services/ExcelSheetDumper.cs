@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using ExcelDataReader;
 using NPOI.HSSF.UserModel;
@@ -103,6 +104,17 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>一条形状文字最多多少字符（太长截断，防止说明文把提示词占满）。</summary>
         private const int MaxShapeTextChars = 200;
+
+        /// <summary>
+        /// NPOI 2.6.2 的 <c>HSSFSimpleShape.String</c> 直接返回私有字段
+        /// <c>_textObjectRecord.Str</c>，没有 TXO（文字）记录的形状该字段为 null，
+        /// 读一次就抛一次 <see cref="NullReferenceException"/>（Source=NPOI.Core）。
+        /// 这里用反射先判断该字段，避免明知会抛还去读 —— 调试器开着「首次异常中断」时
+        /// 也不会每个没有文字的矩形 / 线条都停一次。
+        /// </summary>
+        private static readonly FieldInfo HssfTextObjectRecordField =
+            typeof(HSSFSimpleShape).GetField("_textObjectRecord",
+                BindingFlags.Instance | BindingFlags.NonPublic);
 
         /// <summary>
         /// 读出一份 Excel 的整表原文。读不动时返回空结果并把原因写进 <paramref name="notes"/>，
@@ -328,7 +340,10 @@ namespace MSIFAITOOLS.Services
             }
         }
 
-        /// <summary>递归收集 HSSF（.xls）形状文字：文本框 / 自选图形 / 组合形状里的文字。</summary>
+        /// <summary>
+        /// 递归收集 HSSF（.xls）形状文字：文本框 / 自选图形 / 组合形状里的文字。
+        /// 单个形状读不动（NPOI 内部抛异常）时只跳过它，不影响同一张表里其它形状。
+        /// </summary>
         private static void CollectHssfShapes(IList<HSSFShape> shapes, IList<string> texts)
         {
             if (shapes == null || texts == null)
@@ -344,6 +359,12 @@ namespace MSIFAITOOLS.Services
                     continue;
                 }
 
+                // 图片不可能有文字：直接跳过（NPOI 读图片的 String 会抛异常，省一次 catch）
+                if (shape is HSSFPicture)
+                {
+                    continue;
+                }
+
                 HSSFShapeGroup group = shape as HSSFShapeGroup;
 
                 if (group != null)
@@ -355,31 +376,58 @@ namespace MSIFAITOOLS.Services
 
                 string text = null;
 
-                HSSFTextbox textbox = shape as HSSFTextbox;
+                // HSSFTextbox 也是 HSSFSimpleShape（批注 HSSFComment 上面已跳过），
+                // 统一按 SimpleShape 读文字。
+                // NPOI 的 HSSFSimpleShape.get_String() 在「没有 TXO（文字）记录」的形状上
+                // 直接解引用 null 的 _textObjectRecord（Source=NPOI.Core，现场 .xls 里就有这种文本框）。
+                // 先用反射确认 TXO 字段非 null 再读；读不动的形状仍单独 try/catch，
+                // 不能连累这张表其它形状。
+                HSSFSimpleShape simple = shape as HSSFSimpleShape;
 
-                if (textbox != null)
+                if (simple != null && HasHssfTextObject(simple))
                 {
-                    text = textbox.String == null ? null : textbox.String.String;
-                }
-                else
-                {
-                    HSSFSimpleShape simple = shape as HSSFSimpleShape;
-
-                    if (simple != null)
+                    try
                     {
-                        try
-                        {
-                            text = simple.String == null ? null : simple.String.String;
-                        }
-                        catch (Exception)
-                        {
-                            // 没有 TXO 记录的自选图形读 String 会抛：当作没有文字
-                            text = null;
-                        }
+                        // NPOI 2.6 起 HSSFSimpleShape.String 返回通用接口 IRichTextString
+                        // （以前是 HSSFRichTextString，直接声明成那个类型会 CS0266）
+                        IRichTextString richText = simple.String;
+
+                        text = richText == null ? null : richText.String;
+                    }
+                    catch (Exception)
+                    {
+                        // 反射拿不到字段 / NPOI 内部还有别的空引用：当作没有文字
+                        text = null;
                     }
                 }
 
                 AddShapeText(texts, text);
+            }
+        }
+
+        /// <summary>
+        /// 判断 HSSF 形状有没有 TXO（文字）记录。NPOI 2.6.2 没有公开这个状态，
+        /// 只能反射私有字段；反射失败时返回 true，交给调用方的 try/catch 兜底。
+        /// </summary>
+        private static bool HasHssfTextObject(HSSFSimpleShape shape)
+        {
+            if (shape == null)
+            {
+                return false;
+            }
+
+            if (HssfTextObjectRecordField == null)
+            {
+                return true;
+            }
+
+            try
+            {
+                return HssfTextObjectRecordField.GetValue(shape) != null;
+            }
+            catch (Exception)
+            {
+                return true;
             }
         }
 

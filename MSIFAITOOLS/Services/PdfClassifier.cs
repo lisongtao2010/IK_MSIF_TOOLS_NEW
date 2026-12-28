@@ -431,6 +431,158 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
+        /// 读取清单里指定 PDF 的「図番号」列原文（【部品基本信息】画面「参照元」列用）。
+        /// <para>
+        /// 查找顺序：主清单（<c>&lt;输出根目录&gt;\classify\PdfInfoList.txt</c>）→
+        /// 该图自己的单图清单（<c>&lt;输出根目录&gt;\&lt;図番号&gt;\PdfInfoList.txt</c>）→ 空串。
+        /// 两个清单都按「文件名（去扩展名）→ 図番号」匹配；PDF 文件名常写成「図番 + 标题」
+        /// （<c>H310U10034_枠 …</c>），所以「图番是对方的前缀且后面不是数字」也算同一张图。
+        /// 单图清单通常只有这一张图的 1 条记录，匹配不上时直接取那一条。
+        /// </para>
+        /// </summary>
+        /// <param name="outputRoot">分解输出根目录（&lt;文件夹&gt;\AiAppData）。</param>
+        /// <param name="stem">PDF 文件名去掉扩展名（画面的「図番」）。</param>
+        /// <returns>清单「図番号」列的原文；清单不存在 / 没有该图的记录时返回空串。</returns>
+        public static string ResolveDrawingNo(string outputRoot, string stem)
+        {
+            if (string.IsNullOrWhiteSpace(outputRoot) || string.IsNullOrWhiteSpace(stem))
+            {
+                return string.Empty;
+            }
+
+            string drawingNo = FindDrawingNo(GetInfoListPath(outputRoot), stem, false);
+
+            if (drawingNo.Length > 0)
+            {
+                return drawingNo;
+            }
+
+            return FindDrawingNo(GetDrawingInfoListPath(outputRoot, stem), stem, true);
+        }
+
+        /// <summary>
+        /// 在一个清单文件里找指定 PDF 的「図番号」（见 <see cref="ResolveDrawingNo"/>）。
+        /// </summary>
+        /// <param name="path">清单完整路径。</param>
+        /// <param name="stem">PDF 文件名去掉扩展名。</param>
+        /// <param name="singleDrawingList">
+        /// true = 单图清单（&lt;図番号&gt;\PdfInfoList.txt）：只有 1 条记录且匹配不上时直接取那一条；
+        /// false = 主清单：匹配不上就返回空串（不能把别的图的図番号当成这一张的）。
+        /// </param>
+        private static string FindDrawingNo(string path, string stem, bool singleDrawingList)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return string.Empty;
+            }
+
+            string[] lines;
+
+            try
+            {
+                lines = File.ReadAllLines(path, Encoding.UTF8);
+            }
+            catch (IOException)
+            {
+                return string.Empty;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return string.Empty;
+            }
+
+            if (lines.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            List<string> header = ParseCsvLine(lines[0]);
+            int drawingNoIndex = IndexOfHeader(header, HeaderDrawingNo);
+            int fileNameIndex = IndexOfHeader(header, HeaderFileName);
+
+            if (drawingNoIndex < 0 && fileNameIndex < 0)
+            {
+                return string.Empty;
+            }
+
+            string firstDrawingNo = string.Empty;
+            int dataCount = 0;
+
+            for (int lineIndex = 1; lineIndex < lines.Length; lineIndex++)
+            {
+                List<string> fields = ParseCsvLine(lines[lineIndex]);
+                string drawingNo = GetField(fields, drawingNoIndex).Trim();
+                string fileName = Path.GetFileNameWithoutExtension(
+                    GetField(fields, fileNameIndex).Trim());
+
+                if (drawingNo.Length == 0 && fileName.Length == 0)
+                {
+                    continue;
+                }
+
+                dataCount++;
+
+                if (drawingNo.Length == 0)
+                {
+                    drawingNo = fileName;
+                }
+
+                if (firstDrawingNo.Length == 0)
+                {
+                    firstDrawingNo = drawingNo;
+                }
+
+                if (IsSameDrawing(fileName, stem) || IsSameDrawing(drawingNo, stem))
+                {
+                    return drawingNo;
+                }
+            }
+
+            // 单图清单（<図番号>\PdfInfoList.txt）就是这一张图的清单，通常只有 1 条记录：
+            // PDF 文件名带标题 / 清单写法不同导致没匹配上时，直接取那一条
+            return singleDrawingList && dataCount == 1 ? firstDrawingNo : string.Empty;
+        }
+
+        /// <summary>
+        /// 清单里的名字（文件名去扩展名 / 図番号）是不是画面上的「図番」（PDF 文件名去扩展名）：
+        /// 完全一致，或一方是另一方的前缀且后面不是数字（「図番 + 标题」的文件名）。
+        /// </summary>
+        private static bool IsSameDrawing(string candidate, string stem)
+        {
+            if (string.IsNullOrEmpty(candidate) || string.IsNullOrEmpty(stem))
+            {
+                return false;
+            }
+
+            if (string.Equals(candidate, stem, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return IsDrawingNoPrefix(candidate, stem) || IsDrawingNoPrefix(stem, candidate);
+        }
+
+        /// <summary>
+        /// <paramref name="fileName"/> 是否以 <paramref name="drawingNo"/> 开头且后面不是数字
+        /// （免得短一位的图番误命中长图番：<c>H310U1001</c> 不会命中 <c>H310U10010</c>）。
+        /// </summary>
+        private static bool IsDrawingNoPrefix(string fileName, string drawingNo)
+        {
+            if (string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(drawingNo) ||
+                !fileName.StartsWith(drawingNo, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (fileName.Length == drawingNo.Length)
+            {
+                return true;
+            }
+
+            return !char.IsDigit(fileName[drawingNo.Length]);
+        }
+
+        /// <summary>
         /// 读取清单文件 → 以図番号为键的记录表；文件不存在或读取失败时返回 null。
         /// 列按表头名定位，所以五列主清单、老的四列清单与列更多的单图清单都能读；
         /// <b>品種以「品種」列为准</b>（有这一列时这一格为空 = 没有品種，不退回「分类依据」），

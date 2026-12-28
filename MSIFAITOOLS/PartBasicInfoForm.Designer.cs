@@ -342,7 +342,7 @@ namespace MSIFAITOOLS
             this.Name = "PartBasicInfoForm";
             this.ShowIcon = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
-            this.Text = "部品基本信息";
+            this.Text = "アセンブリ図部品基本情报";
             this.KeyDown += new System.Windows.Forms.KeyEventHandler(this.PartBasicInfoForm_KeyDown);
             this.pnlHeader.ResumeLayout(false);
             this.pnlSummary.ResumeLayout(false);

@@ -75,10 +75,12 @@
 | --- | --- |
 | 对话对象 | 主画面当前选择的文件夹（`Form1.SelectedFolderPath` = 主画面「PDF 文件夹」输入框的路径）。每次发送前重新读取，不缓存 |
 | 没选文件夹 / 不存在 | 不打开窗口：先把主画面弹到最前，再弹提示（请先选择文件夹 / 文件夹不存在或无法访问：路径） |
-| 读取范围 | 只读文件夹**第一层**文件（不递归）；同时列出第一层子文件夹名。只读，不写、不创建任何文件 |
-| 文件清单 | 最多列前 300 个文件（`MaxListedFiles`），含文件名 / 大小 / 修改时间；超出时提示其余未列出 |
+| 读取范围 | 第一层文件（不递归）+ 第一层子文件夹名；若存在 `AiAppData`（或当前文件夹本身就是 `AiAppData`），再**递归读取其中的解析结果**。只读，不写、不创建任何文件 |
+| AiAppData 自动利用 | `AiAppData` 是【开始分解】/ CMD 分析已经生成的 PDF / Excel 解析结果目录。检测到时，`plu_table.txt`、`tables\table_NN.csv`、`01_基本図_部品機能情報.csv` / `01_アッセンブリ図_部品機能情報.csv`、`02_要領図_部品機能情報.csv`、`parts_info.json`、`xy.txt`、`classify\PdfInfoList.txt`、`特注品.csv / json` 等会按优先级摘录进提示词；**已有对应解析结果的 PDF / Excel 原文不再重复摘录**（清单仍列出），避免重复占用上下文 |
+| AiAppData 清单 / 摘录上限 | 文件目录最多列 300 个（`MaxAiAppDataListedFiles`）；内容最多摘录 32 个文件、合计 35000 字（`MaxAiAppDataExcerptFiles` / `MaxAiAppDataContentChars`），单文件最多 8000 字、同一子文件夹最多 16 个文件（`MaxAiAppDataCharsPerFile` / `MaxAiAppDataFilesPerFolder`）。问题里出现某个図番时，该图番的文件排在最前；`MSIF_Parts.db` 只列文件名，不展开二进制内容 |
+| 文件清单 | 最多列前 300 个第一层文件（`MaxListedFiles`），含文件名 / 大小 / 修改时间；超出时提示其余未列出 |
 | 内容摘录 | 文本类（.txt / .csv / .tsv / .md / .json / .xml / .ini / .log / .yaml / .html / .sql / .cs / .py / .ps1 / .bat 等）读开头；PDF 读前 3 页（`MaxPdfPages`）；Excel 读第一个工作表前 40 行 × 30 列（`MaxExcelRows` / `MaxExcelColumns`） |
-| 摘录上限 | 单个文件最多 6000 字、合计最多 30000 字（`MaxCharsPerFile` / `MaxContentChars`）；超出部分截断并在对话里提示 |
+| 摘录上限 | 第一层文件单个最多 6000 字、合计最多 30000 字（`MaxCharsPerFile` / `MaxContentChars`）；有 `AiAppData` 关键解析结果时第一层合计最多 12000 字（`MaxContentCharsWithAiAppData`），优先把预算留给解析结果；超出部分截断并在对话里提示 |
 | 多轮对话 | 保留最近 12 条 / 合计 24000 字以内的历史一起发给 AI（`MaxHistoryMessages` / `MaxHistoryTotalChars`），按用户 + AI 成对丢弃旧消息，避免以 AI 消息开头 |
 | AI 调用 | 沿用【AI 设置】（`AiApiOptions.FromConfiguration()`）；窗口内【AI 设置】按钮直接打开 `AiSettingsForm`；未配置时提示先配置 |
 | 单实例 | 已打开时再点菜单只把窗口提到最前并刷新当前文件夹（`ShowPanel` / `FindOpenInstance`），不会开第二个 |
@@ -147,6 +149,7 @@
 | 右键没弹菜单 | 菜单来自 `Form.ContextMenuStrip = _contextMenu`（`InitializeContextMenu`）；`_contextMenu` 不能 dispose 掉 / 被换掉 |
 | 点「退出程序」没反应（部品信息画面还在） | 部品信息画面有未保存的修改、确认框里点了「取消」→ 按设计不退出；先保存或再点一次选「否 / 是」 |
 | 点「打开 AI 对话面板」提示先选文件夹 | 主画面「PDF 文件夹」为空 → 在主画面选好文件夹后再点；路径不存在时提示「当前选择的文件夹不存在或无法访问」 |
-| AI 回答「无法确定」/ 看不到某个文件 | 对话只读取文件夹**第一层**文件和文本 / PDF / Excel 摘录（PDF 只前 3 页、Excel 只第一个工作表前 40 行、扫描图片 PDF 无文字）；子文件夹内的文件需要把文件夹改选到那一层 |
+| AI 回答「无法确定」/ 看不到某个文件 | 对话读取**第一层**文件 + `AiAppData` 里的解析结果（PDF 只前 3 页、Excel 只第一个工作表前 40 行、扫描图片 PDF 无文字）；`AiAppData` 只摘录关键文件，`MSIF_Parts.db` 只列文件名；其它子文件夹需要把文件夹改选到那一层 |
+| 有 `AiAppData` 但 AI 没用到 | 确认它就在当前选择的文件夹下（或直接把文件夹选到 `AiAppData`）；发送时状态栏会显示「已读取 AiAppData（N 个文件）」。问具体图纸时把図番写进问题（例如 `H310U10004 的部品表`），该图番的文件会优先摘录 |
 | 在主画面换了文件夹，对话对象没变 | 切回对话窗口（激活时自动同步）或点【刷新文件夹】；发送前也会再同步一次 |
 | 改了【AI 设置】没生效 | 设置只影响下一次发送：重新发送问题即可；正在回答中发送按钮是置灰的 |

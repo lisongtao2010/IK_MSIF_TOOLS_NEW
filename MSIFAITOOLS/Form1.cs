@@ -1506,9 +1506,10 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 【CMD 分析】遍历【分类结果】中「アッセンブリ図」的 PDF，
+        /// 【CMD 分析】遍历【分类结果】中「アッセンブリ図」/「基本図」/「要領図」的 PDF，
         /// 用本工具自己的逻辑（<b>不调用 AI</b>）读取 CadPartSplitter 生成的
-        /// 01_アッセンブリ図_部品機能情報.csv（&lt;输出根目录&gt;\&lt;図番号&gt;\…，旧名 LT_STEP1.csv），
+        /// 01_アッセンブリ図_部品機能情報.csv / tables\table_NN.csv / 02_要領図_部品機能情報.csv
+        /// （&lt;输出根目录&gt;\&lt;図番号&gt;\…，旧名 LT_STEP1.csv / LT_STEP2.csv），
         /// 以 xy.txt 校验后登录到 SQLite 部品基本信息表（与【AI 分析】写入「数量」的是同一张表）。
         ///
         /// 点一次依次走「第 0 步 + 最前面 1 步 + 第 1~6 步」（名字见 <see cref="CmdAnalysisSteps"/>）：
@@ -1627,15 +1628,47 @@ namespace MSIFAITOOLS
                 return false;
             }
 
-            // 后台线程只读快照，避免分析期间界面修改分类造成并发问题
+            // 后台线程只读快照，避免分析期间界面修改分类造成并发问题。
+            // 第 1 步同时处理「アッセンブリ図」「基本図」「要領図」（服务层再按分类分开，
+            // 见 PartAnalysisService.SelectAssemblyTargets / SelectBasicTargets / SelectInstructionTargets），
+            // 所以三种都要放进快照 —— 只放アッセンブリ図 的话，基本図 / 要領図 的 PDF 永远不入库，
+            // 【部品信息】打开它们时就会一行都没有（看起来像「没有数据」）。
             List<PdfClassification> snapshot = new List<PdfClassification>();
+            int assemblyTargetCount = 0;
+            int basicTargetCount = 0;
+            int instructionTargetCount = 0;
 
             foreach (PdfClassification item in _classifications)
             {
-                if (item != null && item.Category == PdfCategory.Assembly)
+                if (item == null)
                 {
-                    snapshot.Add(new PdfClassification(item.FilePath, item.Category, item.Evidence,
-                        item.IsAutomatic));
+                    continue;
+                }
+
+                if (item.Category != PdfCategory.Assembly &&
+                    item.Category != PdfCategory.Basic &&
+                    item.Category != PdfCategory.Instruction)
+                {
+                    continue;
+                }
+
+                // 品種（清单「品種」列原文）也要带进快照：第 3 步「要領図部品追加」按
+                // PdfClassification.Kind 判断要領図的部品属不属于这张装配图。
+                // 用 4 参数构造函数会把 Kind 退回「分类依据」，品種列有值时就会匹配错。
+                snapshot.Add(new PdfClassification(item.FilePath, item.Category, item.Evidence,
+                    item.Kind, item.IsAutomatic));
+
+                if (item.Category == PdfCategory.Assembly)
+                {
+                    assemblyTargetCount++;
+                }
+                else if (item.Category == PdfCategory.Basic)
+                {
+                    basicTargetCount++;
+                }
+                else
+                {
+                    instructionTargetCount++;
                 }
             }
 
@@ -1646,11 +1679,14 @@ namespace MSIFAITOOLS
                 stepKind != CmdAnalysisStepKind.MaintainTzJson)
             {
                 ShowMessage(
-                    UiText.F("【分类结果】中没有「{0}」的 PDF。\n\n" +
+                    UiText.F("【分类结果】中没有「{0}」/「{1}」/「{2}」的 PDF。\n\n" +
                              "请在【分类结果】页确认分类（分类由上游工具写入 PdfInfoList.txt）后再执行。",
-                        PdfCategoryNames.Assembly),
+                        PdfCategoryNames.Assembly, PdfCategoryNames.Basic,
+                        PdfCategoryNames.Instruction),
                     "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                SetStatus("没有「" + PdfCategoryNames.Assembly + "」，无需分析", Color.FromArgb(239, 108, 0));
+                SetStatus("没有「" + PdfCategoryNames.Assembly + "」/「" + PdfCategoryNames.Basic +
+                    "」/「" + PdfCategoryNames.Instruction + "」，无需分析",
+                    Color.FromArgb(239, 108, 0));
                 return false;
             }
 
@@ -1669,8 +1705,11 @@ namespace MSIFAITOOLS
             tabMain.SelectedTab = tabPageLog;
 
             AppendLog("==================================================", Color.FromArgb(90, 90, 90));
-            AppendLog(string.Format("{0} 开始：{1} 个「{2}」PDF（不调用 AI：{3} + 要領図の部品情報）",
-                actionName, snapshot.Count, PdfCategoryNames.Assembly, CmdPartAnalyzer.LtStep1FileName),
+            AppendLog(UiText.F(
+                "{0} 开始：{1} 个 PDF（「{2}」{3} 个 / 「{4}」{5} 个 / 「{6}」{7} 个；不调用 AI：{8} + 要領図の部品情報）",
+                actionName, snapshot.Count, PdfCategoryNames.Assembly, assemblyTargetCount,
+                PdfCategoryNames.Basic, basicTargetCount,
+                PdfCategoryNames.Instruction, instructionTargetCount, CmdPartAnalyzer.LtStep1FileName),
                 Color.FromArgb(120, 200, 255));
             AppendLog(CmdAnalysisSteps.DescribeRun(stepKind), Color.FromArgb(120, 200, 255));
 
@@ -2642,7 +2681,9 @@ namespace MSIFAITOOLS
             form.FormClosed -= PartInfoForm_FormClosed;
             form.FormClosed += PartInfoForm_FormClosed;
 
-            form.ShowDrawing(item.FilePath);
+            // 图纸分类一起传进去：基本図 的 PDF 即使还没有部品行，标题也显示
+            // 「基本図部品基本情報」（见 PartBasicInfoForm.ShowDrawing / ResolveBaseTitle）
+            form.ShowDrawing(item.FilePath, item.Category);
 
             // 复用窗口时「切换图番」会先问是否保存，用户点「取消」就还是原来的图番：
             // 这时只把窗口显示出来，状态栏不要写成新图番

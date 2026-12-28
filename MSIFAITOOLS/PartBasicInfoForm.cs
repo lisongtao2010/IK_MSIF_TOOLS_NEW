@@ -11,10 +11,18 @@ using MSIFAITOOLS.Services;
 namespace MSIFAITOOLS
 {
     /// <summary>
-    /// 部品基本信息画面：显示指定 PDF（図番）已登录到 SQLite 的部品明细，
+    /// 部品基本情報画面（アセンブリ図 / 基本図 / 要領図；原「部品基本信息」画面）：显示指定 PDF（図番）已登录到 SQLite 的部品明细，
     /// 并支持在画面上直接编辑、追加行、删除行，保存后回写数据库。
+    /// 本画面<b>按图纸种类 アセンブリ図 / 基本図 / 要領図</b> 的部品基本情報（标题见 <see cref="ResolveBaseTitle"/>）。
+    /// <b>基本図</b> 时不显示「部品コード（部品CD）/ H下限 / H上限 / W下限 / W上限 / 特注」6 列
+    /// （见 <see cref="BasicHiddenColumnNames"/> / <see cref="ApplyDrawingCategoryColumns"/>），
+    /// 并且「参照元」列的表头显示「参照先」（值不变，见 <see cref="ApplySourceTagHeader"/>）；
+    /// 另外在「参照先」列前面有一列只读的「参照元」（<see cref="ReferenceSourceColumnName"/>，
+    /// 内容 = 本图的図番号，取自 <c>classify\PdfInfoList.txt</c> 的「図番号」列）。
+    /// <b>要領図</b> 与アッセンブリ図 一样显示全部业务列（部品コード / H・W 上下限 / 特注 等），
+    /// 只是不显示基本図 专用的只读「参照元」列、也不做「アッセンブリ図 行 → 要領図 行」的关联高亮。
     /// 由【分类结果】选中 PDF 行后点击【部品信息】/右键菜单/Enter 打开；
-    /// 窗口可复用（<see cref="ShowDrawing"/> 切换显示内容）。
+    /// 窗口可复用（<see cref="ShowDrawing(string, PdfCategory)"/> 切换显示内容）。
     ///
     /// <para>
     /// <b>全局只保留一个</b>：主画面打开【部品信息】之前先用 <see cref="FindOpenInstance"/> 取已经打开的那一个，
@@ -63,6 +71,43 @@ namespace MSIFAITOOLS
 
         /// <summary>当前显示的 PDF 完整路径。</summary>
         private string _pdfPath = string.Empty;
+
+        /// <summary>
+        /// 当前显示 PDF 的图纸分类（由主画面从【分类结果】的「分类」列传入：
+        /// 基本図 / アッセンブリ図 …）。<see cref="PdfCategory.Unknown"/> = 不知道（单独打开画面 / 旧调用）。
+        /// <para>
+        /// 用途：<b>基本図</b> 的 PDF 即使还没有部品行（还没跑【CMD 分析】）、或者只有手工追加的行，
+        /// 窗口标题也保持「基本図部品基本情報」（见 <see cref="ResolveBaseTitle"/>）。
+        /// </para>
+        /// </summary>
+        private PdfCategory _drawingCategory = PdfCategory.Unknown;
+
+        /// <summary>
+        /// 当前基本図 的「図番号」（画面「参照元」列的值）：来自
+        /// <c>classify\PdfInfoList.txt</c> 的「図番号」列；清单里没有该图 / 读不到时退回
+        /// <see cref="_drawingNo"/>（PDF 文件名去扩展名）。
+        /// <para>
+        /// 由 <see cref="LoadParts"/> 重新解析（点【刷新】也会更新），<see cref="PopulateParts"/> /
+        /// <see cref="InsertBlankRow"/> 把它填进「参照元」列（只读，所有行相同）。
+        /// </para>
+        /// </summary>
+        private string _referenceSourceDrawingNo = string.Empty;
+
+        /// <summary>
+        /// <b>基本図</b> 的画面上<b>不显示</b>的列（见 <see cref="ApplyDrawingCategoryColumns"/>）：
+        /// 部品CD（<c>colPartCode</c>）、H下限 / H上限（<c>colHeightMin</c> / <c>colHeightMax</c>）、
+        /// W下限 / W上限（<c>colWidthMin</c> / <c>colWidthMax</c>）、特注（<c>colSpecialNote</c>）。
+        /// <para>
+        /// 基本図 的部品表（<c>tables\table_NN.csv</c>）里没有部品コード / H・W 上下限 / 特注，
+        /// 【CMD 分析】写进库的这几列全是空值，显示出来只是占地方；
+        /// アッセンブリ図 等其它图纸仍然照常显示（切回时列恢复可见）。
+        /// </para>
+        /// </summary>
+        private static readonly string[] BasicHiddenColumnNames =
+        {
+            PartCodeColumnName, "colHeightMin", "colHeightMax",
+            "colWidthMin", "colWidthMax", "colSpecialNote"
+        };
 
         /// <summary>
         /// 指定的数据库路径（由主画面按「&lt;所选 PDF 文件夹&gt;\AiAppData\MSIF_Parts.db」算出并传入；
@@ -212,8 +257,82 @@ namespace MSIFAITOOLS
         /// 「参照元」列的名字（<c>colSourceTag</c>）：有值时和「部品図番」一样显示成链接样式，
         /// <b>按住 Alt 单击</b>这一格 = 打开该参照元（図番）对应的 PDF 预览（见 <see cref="OpenLinkPreview"/>）；
         /// 单纯单击 = 普通编辑。
+        /// <para>
+        /// 列头文字按图纸种类切换：<b>基本図</b> 时显示「参照先」（<see cref="BasicSourceTagHeaderText"/>），
+        /// 其它图纸显示「参照元」（<see cref="SourceTagHeaderText"/>），见 <see cref="ApplyDrawingCategoryColumns"/>。
+        /// 单元格的值 / 保存 / 导出都还是同一列，只是叫法不同。
+        /// </para>
         /// </summary>
         private const string SourceTagColumnName = "colSourceTag";
+
+        /// <summary>
+        /// 「参照元」列的名字（<c>colReferenceSource</c>）：<b>基本図</b> 时显示，内容 = 本图（基本図）的
+        /// 「図番号」—— 取自 <c>classify\PdfInfoList.txt</c> 的「図番号」列（主清单没有该图时读该图自己的
+        /// <c>&lt;図番号&gt;\PdfInfoList.txt</c>；两处都没有时退回 PDF 文件名去扩展名）。
+        /// <para>
+        /// 只读（由程序按清单填）；有值时和「部品図番」/「参照先」一样是链接样式，
+        /// <b>按住 Alt 单击</b> = 打开本图 PDF 预览。其它图纸不显示这一列 ——
+        /// 其它图纸的「参照元」是 <see cref="SourceTagColumnName"/>（基本図 时它改叫「参照先」）。
+        /// </para>
+        /// </summary>
+        private const string ReferenceSourceColumnName = "colReferenceSource";
+
+        /// <summary>「参照元」列的表头文字（基本図 专用，只读）。</summary>
+        private const string ReferenceSourceHeaderText = "参照元";
+
+        /// <summary>
+        /// 「参照元」列表头的悬停提示（基本図 专用）：说明内容来自 <c>PdfInfoList.txt</c> 的「図番号」列、
+        /// 只读、Alt + 单击打开本图 PDF。
+        /// </summary>
+        private const string ReferenceSourceHeaderToolTipText =
+            "参照元：\n" +
+            "  · 基本図 时显示：内容 = 本图（基本図）的「図番号」，取自 classify\\PdfInfoList.txt 的「図番号」列\n" +
+            "    （主清单没有该图时读该图自己的 PdfInfoList.txt；两处都没有时用 PDF 文件名去扩展名）。\n" +
+            "  · 这一列是只读的（由程序按清单填，不能手工改）。\n" +
+            "  · 其它图纸不显示这一列 —— 其它图纸的「参照元」是 colSourceTag 那一列\n" +
+            "    （基本図 时 colSourceTag 显示为「参照先」）。\n" +
+            "有值的格子显示成蓝色下划线（链接样式，鼠标悬停是手形光标）：\n" +
+            "  按住 Alt 单击这一格 = 打开本图（参照元）对应的 PDF 预览。";
+
+        /// <summary>「参照元」列在アッセンブリ図 等其它图纸上的表头文字。</summary>
+        private const string SourceTagHeaderText = "参照元";
+
+        /// <summary>
+        /// 「参照元」列在<b>基本図</b> 画面上的表头文字：基本図 的单元格值 = 部品表「備考」列的<b>参照先</b>，
+        /// 所以列头显示「参照先」；内容与其它图纸的「参照元」列是同一列（<see cref="SourceTagColumnName"/>）。
+        /// </summary>
+        private const string BasicSourceTagHeaderText = "参照先";
+
+        /// <summary>
+        /// 「参照元」列表头的悬停提示（アッセンブリ図 等其它图纸；见 <see cref="ApplySourceTagHeader"/>）。
+        /// </summary>
+        private const string SourceTagHeaderToolTipText =
+            "参照元：\n" +
+            "  · 基本図 的行（数据来源 = CMD分析・基本図）= 部品表「備考」列的参照先\n" +
+            "    （如 H310C10011；備考 用斜线分隔时按斜线拆成多条，省略的前缀已补全）；\n" +
+            "  · 其它行 = 这一行的「図番」的前 10 位（登录数据库时由程序统一写入）。\n" +
+            "有值的格子显示成蓝色下划线（链接样式，鼠标悬停是手形光标）：\n" +
+            "  按住 Alt 单击这一格 = 打开该参照元（図番）对应的 PDF 预览（在当前 PDF 所在的文件夹里找；\n" +
+            "  同级的前缀文件夹（如 …\\アセンブリ図\\H467）里也会找；全角半角 / 连字符差异也能匹配）。\n" +
+            "  单纯单击 = 普通编辑；要改这一格：直接单击 / 按 F2 / 直接打字。\n" +
+            "画面上可以手工编辑（导出 Excel 用的是画面上的值），\n" +
+            "但点【保存】后会按上面的规则重新写入。";
+
+        /// <summary>
+        /// 「参照先」列表头的悬停提示（<b>基本図</b>；内容与 <see cref="SourceTagHeaderToolTipText"/> 相同，
+        /// 只是把「参照元」的说法换成「参照先」）。
+        /// </summary>
+        private const string BasicSourceTagHeaderToolTipText =
+            "参照先：\n" +
+            "  · 基本図 的行（数据来源 = CMD分析・基本図）= 部品表「備考」列的参照先\n" +
+            "    （如 H310C10011；備考 用斜线分隔时按斜线拆成多条，省略的前缀已补全）；\n" +
+            "  · 其它行 = 这一行的「図番」的前 10 位（登录数据库时由程序统一写入）。\n" +
+            "有值的格子显示成蓝色下划线（链接样式，鼠标悬停是手形光标）：\n" +
+            "  按住 Alt 单击这一格 = 打开该参照先（図番）对应的 PDF 预览（在当前 PDF 所在的文件夹里找；\n" +
+            "  同级的前缀文件夹（如 …\\アセンブリ図\\H467）里也会找；全角半角 / 连字符差异也能匹配）。\n" +
+            "  单纯单击 = 普通编辑；要改这一格：直接单击 / 按 F2 / 直接打字。\n" +
+            "画面上可以手工编辑（导出 Excel 用的是画面上的值），\n" +
+            "但点【保存】后会按上面的规则重新写入。";
 
         /// <summary>
         /// 部材部品マスタ（部材名 → 部品名）索引：给「选择部材名」窗口当候选列表用。
@@ -342,8 +461,48 @@ namespace MSIFAITOOLS
         /// <summary>
         /// 导出 Excel 的工作表名：固定写「アセンブリ図」（不再用図番 —— 客户按图纸种类认这张表，
         /// 図番 里有 <c>_</c> 之类字符时 sheet 名也不好看）。文件里只有这一张表。
+        /// 要領図 时用 <see cref="ExportInstructionSheetName"/>。
         /// </summary>
         private const string ExportSheetName = "アセンブリ図";
+
+        /// <summary>
+        /// 要領図 的导出目录下的二级子文件夹名（&lt;AiAppData&gt;\output\YoryoDwg）。
+        /// 与アッセンブリ図 的 <see cref="ExportDrawingFolderName"/> 分开，避免同名文件互相覆盖。
+        /// </summary>
+        private const string ExportInstructionDrawingFolderName = "YoryoDwg";
+
+        /// <summary>要領図 的导出文件名前缀（<c>y_&lt;図番&gt;.xlsx</c>）。</summary>
+        private const string ExportInstructionFileNamePrefix = "y_";
+
+        /// <summary>要領図 的导出工作表名（文件里只有这一张表）。</summary>
+        private const string ExportInstructionSheetName = "要領図";
+
+        /// <summary>
+        /// 画面标题的中文原文（翻译键；日语 = 「アセンブリ図部品基本情報」，
+        /// 见 <c>Services\UiText.Japanese.cs</c> 的「部品基本信息画面」一节）。
+        /// <para>
+        /// 本画面<b>按图纸种类换标题</b>：アッセンブリ図 用它、基本図 用 <see cref="BasicTitleText"/>
+        /// （见 <see cref="ResolveBaseTitle"/>）；有未保存的修改时在后面追加「＊有未保存的修改」，
+        /// 见 <see cref="UpdateTitle"/>。
+        /// </para>
+        /// </summary>
+        private const string TitleText = "アセンブリ図部品基本情报";
+
+        /// <summary>
+        /// 基本図 的部品基本信息画面标题（翻译键；日语 = 「基本図部品基本情報」）。
+        /// 主画面传来的图纸分类是基本図（<see cref="PdfCategory.Basic"/>）时用它 ——
+        /// <b>即使一行部品都还没有登录</b>（还没跑【CMD 分析】）也一样，
+        /// 这样打开基本図 的【部品信息】时标题不会显示成アセンブリ図；
+        /// 分类未知时退回「表格里全是基本図 的行」的判定（见 <see cref="ResolveBaseTitle"/>）。
+        /// </summary>
+        private const string BasicTitleText = "基本図部品基本情报";
+
+        /// <summary>
+        /// 要領図 的部品基本信息画面标题（翻译键；日语 = 「要領図部品基本情報」）。
+        /// 主画面传来的图纸分类是要領図（<see cref="PdfCategory.Instruction"/>）时用它 ——
+        /// 即使一行部品都没有（还没跑【CMD 分析】）也一样。
+        /// </summary>
+        private const string InstructionTitleText = "要領図部品基本情报";
 
         public PartBasicInfoForm()
             : this(null)
@@ -394,6 +553,15 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
+        /// 当前显示 PDF 的图纸分类（基本図 / アッセンブリ図 …；不知道时为
+        /// <see cref="PdfCategory.Unknown"/>）。标题按它切换，见 <see cref="ResolveBaseTitle"/>。
+        /// </summary>
+        public PdfCategory DrawingCategory
+        {
+            get { return _drawingCategory; }
+        }
+
+        /// <summary>
         /// 本画面使用的数据库路径（为空 = 按 App.config / 程序目录解析）。
         /// 主画面在打开前用它判断「图纸文件夹换了没有」——换了就关掉重建，免得写进上一个项目的库。
         /// </summary>
@@ -410,7 +578,7 @@ namespace MSIFAITOOLS
         /// </para>
         /// <para>
         /// 主画面（<c>Form1.ShowPartInfo</c>）在打开【部品信息】之前先调这个方法：
-        /// 已经有窗口就<b>只切换图番</b>（<see cref="ShowDrawing"/>），
+        /// 已经有窗口就<b>只切换图番</b>（<see cref="ShowDrawing(string, PdfCategory)"/>），
         /// 只有真的没有窗口时才 <c>new</c> —— 所以不管点多少次、换多少张图，
         /// 屏幕上始终只有一个部品基本信息画面。
         /// </para>
@@ -457,9 +625,25 @@ namespace MSIFAITOOLS
         /// 切换到指定 PDF 对应的部品基本信息（重新从数据库读取），
         /// 并让 PDF 预览窗口同时显示该 PDF（两个画面成对显示）。
         /// 若有未保存的修改，先询问是否保存。
+        /// <para>
+        /// 图纸分类未知（单独打开画面 / 旧调用）：标题按表格里的行来源判断
+        /// （见 <see cref="ResolveBaseTitle"/>）。
+        /// </para>
         /// </summary>
         /// <param name="pdfFilePath">PDF 完整路径（図番 = 文件名去扩展名）。</param>
         public void ShowDrawing(string pdfFilePath)
+        {
+            ShowDrawing(pdfFilePath, PdfCategory.Unknown);
+        }
+
+        /// <summary>
+        /// 同上，并带上图纸分类（主画面从【分类结果】的「分类」列传入）：
+        /// <b>基本図</b> 的 PDF 即使一行部品都没有（还没跑【CMD 分析】），
+        /// 窗口标题也显示「基本図部品基本情報」。
+        /// </summary>
+        /// <param name="pdfFilePath">PDF 完整路径（図番 = 文件名去扩展名）。</param>
+        /// <param name="category">图纸分类（基本図 / アッセンブリ図 …；未知时传 <see cref="PdfCategory.Unknown"/>）。</param>
+        public void ShowDrawing(string pdfFilePath, PdfCategory category)
         {
             if (!ConfirmUnsavedChanges("切换图番"))
             {
@@ -475,6 +659,12 @@ namespace MSIFAITOOLS
 
             _pdfPath = newPath;
             _drawingNo = PartBasicInfoRepository.ResolveDrawingNo(_pdfPath);
+            // 图纸分类：基本図 的图即使一行部品都没有，标题也显示「基本図部品基本情報」
+            _drawingCategory = category;
+
+            // 基本図 不显示 部品CD / H・W 上下限 / 特注 这几列（见 BasicHiddenColumnNames），
+            // 「参照元」列的表头改成「参照先」；从基本図 切回アッセンブリ図 时列恢复可见、表头恢复「参照元」
+            ApplyDrawingCategoryColumns();
 
             UiLocalization.SetText(lblDrawingNo, "図番：" + (_drawingNo.Length == 0 ? "-" : _drawingNo));
             UiLocalization.SetText(lblPdfPath, "PDF：" + (_pdfPath.Length == 0 ? "-" : _pdfPath));
@@ -495,6 +685,83 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
+        /// 按当前图纸分类切换列显示：<b>基本図</b> 时隐藏 <see cref="BasicHiddenColumnNames"/>
+        /// （部品CD / H下限 / H上限 / W下限 / W上限 / 特注），其它图纸（アッセンブリ図 / 要領図 等）恢复显示。
+        /// <para>
+        /// 要領図 与アッセンブリ図 一样显示全部业务列（02 CSV 里有部品コード / 枠区分 / 員数，
+        /// 其余列即使为空也按 Assembly 的版式保留），只是不显示基本図 专用的只读「参照元」列。
+        /// 隐藏的列仍在列集合里（<see cref="PopulateParts"/> 的 <c>Rows.Add</c> 位置参数不用改），
+        /// 值也照常保留在单元格 / 数据库里，只是画面上不显示；
+        /// 基本図 时 <see cref="ApplyPartCodeGuess"/> 也会跳过（不会在后台按部品名 补部品CD）。
+        /// </para>
+        /// <para>
+        /// 同时把「参照元」列的表头按分类切换：<b>基本図</b> → 「参照先」，其它 → 「参照元」
+        /// （值不变，见 <see cref="ApplySourceTagHeader"/>）。
+        /// </para>
+        /// </summary>
+        private void ApplyDrawingCategoryColumns()
+        {
+            bool visible = _drawingCategory != PdfCategory.Basic;
+
+            foreach (string columnName in BasicHiddenColumnNames)
+            {
+                DataGridViewColumn column = dgvParts.Columns[columnName];
+
+                if (column != null && column.Visible != visible)
+                {
+                    column.Visible = visible;
+                }
+            }
+
+            // 「参照元」列（colReferenceSource，只读）= 本图（基本図）的図番号：只在基本図 显示。
+            // 其它图纸的「参照元」是 colSourceTag（见下面的 ApplySourceTagHeader），这一列不显示。
+            DataGridViewColumn referenceSourceColumn = dgvParts.Columns[ReferenceSourceColumnName];
+            bool showReferenceSource = _drawingCategory == PdfCategory.Basic;
+
+            if (referenceSourceColumn != null && referenceSourceColumn.Visible != showReferenceSource)
+            {
+                referenceSourceColumn.Visible = showReferenceSource;
+            }
+
+            // 「参照元」列（colSourceTag）：基本図 时列头显示「参照先」（值不变，还是部品表「備考」的参照先）
+            ApplySourceTagHeader();
+        }
+
+        /// <summary>
+        /// 按当前图纸分类切换「参照元」列的表头文字 / 悬停提示：
+        /// <b>基本図</b> → 「参照先」（<see cref="BasicSourceTagHeaderText"/>），
+        /// 其它 → 「参照元」（<see cref="SourceTagHeaderText"/>）。
+        /// <para>
+        /// 用 <see cref="UiLocalization.SetText(DataGridViewColumn,string)"/> 改列头：
+        /// 它会同时更新中日切换记下的原文，之后切换语言时不会退回「参照元」。
+        /// 列本身 / 单元格的值 / 保存 / 导出都不变（仍是 <see cref="SourceTagColumnName"/> 这一列）。
+        /// </para>
+        /// </summary>
+        private void ApplySourceTagHeader()
+        {
+            DataGridViewColumn column = dgvParts.Columns[SourceTagColumnName];
+
+            if (column == null)
+            {
+                return;
+            }
+
+            UiLocalization.SetText(column, ResolveSourceTagDisplayName());
+            column.HeaderCell.ToolTipText = _drawingCategory == PdfCategory.Basic
+                ? BasicSourceTagHeaderToolTipText
+                : SourceTagHeaderToolTipText;
+        }
+
+        /// <summary>
+        /// 「参照元」列在当前图纸上的叫法：<b>基本図</b> → 「参照先」，其它 → 「参照元」。
+        /// 列头（<see cref="ApplySourceTagHeader"/>）和找不到 PDF 时的提示（<see cref="OpenLinkPreview"/>）共用。
+        /// </summary>
+        private string ResolveSourceTagDisplayName()
+        {
+            return _drawingCategory == PdfCategory.Basic ? BasicSourceTagHeaderText : SourceTagHeaderText;
+        }
+
+        /// <summary>
         /// 从 SQLite 读取当前図番的部品基本信息并填充表格（异常不会抛出，只显示在画面上）。
         /// <para>
         /// 读出后先按「部品コード 的 R/L 成对写法」拆条（<c>ABCR/L</c> / <c>ABCL/R</c> →
@@ -504,6 +771,13 @@ namespace MSIFAITOOLS
         /// </summary>
         private void LoadParts()
         {
+            // 「参照元」列（基本図 专用）= 本图在 classify\PdfInfoList.txt 里的「図番号」；
+            // 清单里没有 / 读不到时退回 PDF 文件名去扩展名（_drawingNo）。
+            // 其它图纸不显示这一列，不必读清单
+            _referenceSourceDrawingNo = _drawingCategory == PdfCategory.Basic
+                ? ResolveReferenceSourceDrawingNo()
+                : string.Empty;
+
             IList<PartBasicInfo> parts = new List<PartBasicInfo>();
             string databasePath = _databasePath ?? PartBasicInfoRepository.ResolveDatabasePath();
             string error = null;
@@ -552,11 +826,48 @@ namespace MSIFAITOOLS
             {
                 lblSummary.ForeColor = Color.FromArgb(52, 73, 94);
                 UiLocalization.SetText(lblEmpty,
-                    "该図番尚未登录部品基本信息。\n可点击【追加行】手工录入，或先对该 PDF 执行【AI 分析】。");
+                    "该図番尚未登录部品基本信息。\n可点击【追加行】手工录入，或先对该 PDF 执行【CMD 分析】。");
             }
 
             lblEmpty.Visible = parts.Count == 0;
             dgvParts.Visible = parts.Count > 0;
+        }
+
+        /// <summary>
+        /// 当前基本図 的「図番号」（画面「参照元」列的值）：读
+        /// <c>&lt;PDF 文件夹&gt;\AiAppData\classify\PdfInfoList.txt</c> 的「図番号」列
+        /// （主清单没有该图时读该图自己的单图清单，见 <see cref="PdfClassifier.ResolveDrawingNo"/>）。
+        /// <para>
+        /// 清单不存在 / 没有该图的记录 / 读取失败时退回 <see cref="_drawingNo"/>
+        /// （PDF 文件名去扩展名），所以基本図 的「参照元」列总有值。
+        /// </para>
+        /// </summary>
+        private string ResolveReferenceSourceDrawingNo()
+        {
+            if (_pdfPath.Length == 0)
+            {
+                return _drawingNo;
+            }
+
+            try
+            {
+                string folder = Path.GetDirectoryName(_pdfPath);
+
+                if (string.IsNullOrEmpty(folder))
+                {
+                    return _drawingNo;
+                }
+
+                string drawingNo = PdfClassifier.ResolveDrawingNo(
+                    PdfSplitService.GetOutputRoot(folder), _drawingNo);
+
+                return drawingNo.Length > 0 ? drawingNo : _drawingNo;
+            }
+            catch (Exception)
+            {
+                // 路径非法 / 输出根目录算不出来：退回 PDF 文件名去扩展名，不影响画面其它功能
+                return _drawingNo;
+            }
         }
 
         /// <summary>把部品明细填入表格（填表期间不产生脏标记）。</summary>
@@ -574,6 +885,11 @@ namespace MSIFAITOOLS
             {
                 dgvParts.Rows.Clear();
 
+                // 「参照元」（基本図 专用，只读）：本图的図番号（清单值），所有行相同
+                string referenceSource = _drawingCategory == PdfCategory.Basic
+                    ? _referenceSourceDrawingNo
+                    : string.Empty;
+
                 for (int index = 0; index < parts.Count; index++)
                 {
                     PartBasicInfo part = parts[index];
@@ -589,7 +905,8 @@ namespace MSIFAITOOLS
                         part.Quantity,              // 数量
                         part.CutSize,               // 切断寸法
                         part.PartCode,              // 部品コード
-                        part.SourceTag,             // 参照元
+                        referenceSource,            // 参照元（基本図 专用，只读）
+                        part.SourceTag,             // 参照先（colSourceTag；其它图纸 = 参照元）
                         part.HeightMin,             // H下限
                         part.HeightMax,             // H上限
                         part.WidthMin,              // W下限
@@ -611,7 +928,11 @@ namespace MSIFAITOOLS
                     ApplyRowStyle(row);
 
                     // 部品コード 为空的行：按部品名 从部材 mapping 表 / 部品マスタ 自动补，并标色提醒确认
-                    ApplyPartCodeGuess(row, true);
+                    // （基本図 没有「部品コード」列，也不需要部品CD → 不补，免得保存时把补的值写进库里）
+                    if (_drawingCategory != PdfCategory.Basic)
+                    {
+                        ApplyPartCodeGuess(row, true);
+                    }
                 }
             }
             finally
@@ -620,6 +941,9 @@ namespace MSIFAITOOLS
             }
 
             RefreshGridSummary();
+
+            // 表格重填后按行来源重算标题（全部是基本図 的行 → 「基本図部品基本情報」）
+            UpdateTitle();
 
             // 表格重填了：行号对应的还是别的记录 → 允许对新表的第一行也闪红框
             _lastFlashRowIndex = -1;
@@ -630,14 +954,19 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 初始化部品明细表格的列（与 <see cref="PopulateParts"/> 的填充顺序一致）。
-        /// 前 14 列是业务必需列，按「番号 / 部材名 / 部品名 / 区分 / 数量 / 切断寸法 / 部品コード /
-        /// 参照元 / H下限 / H上限 / W下限 / W上限 / 使い分け / 特注」的顺序优先显示，其余为辅助列。
+        /// 前 15 列是业务必需列，按「番号 / 部材名 / 部品名 / 区分 / 数量 / 切断寸法 / 部品コード /
+        /// 参照元（基本図 专用，只读）/ 参照先（colSourceTag；其它图纸列头显示「参照元」）/
+        /// H下限 / H上限 / W下限 / W上限 / 使い分け / 特注」的顺序优先显示，
+        /// 其余为辅助列。<b>基本図</b> 时其中「部品コード / H下限 / H上限 / W下限 / W上限 / 特注」6 列由
+        /// <see cref="ApplyDrawingCategoryColumns"/> 隐藏（列仍在列集合里，只是不显示）；
+        /// 只读的「参照元」列（<see cref="ReferenceSourceColumnName"/>）反过来只在基本図 显示。
         /// 最前面还固定一列「行号」（<c>colNo</c>，Excel 的行号栏那样，只读、点一下选中整行）；
         /// 它在列集合里仍放在最后（<see cref="PopulateParts"/> / <c>InsertBlankRow</c> 的位置参数不用改），
         /// 只靠 <c>DisplayIndex = 0</c> + <c>Frozen</c> 显示在最左侧。
         /// 除「行号」「数据来源」「登录时间」以外均可编辑；「校验状态」为下拉选择。
         /// 规格品（「特注」不是 1 / 特注品）的「切断寸法」不可编辑（见 <see cref="IsCutSizeEditableRow"/>）。
-        /// 「参照元」画面上可以手工编辑，但<b>登录数据库时统一写成「図番」的前 10 位</b>
+        /// 「参照元」列（<b>基本図</b> 时列头显示「参照先」）画面上可以手工编辑：
+        /// 基本図 的行保存时按画面值登录；其它行<b>登录数据库时统一写成「図番」的前 10 位</b>
         /// （见 <see cref="PartBasicInfoRepository.ReferenceTagLength"/> 与 <c>ResolveReferenceTag</c>），
         /// 保存后画面重新载入会显示回「図番」的前 10 位。
         /// </summary>
@@ -673,21 +1002,27 @@ namespace MSIFAITOOLS
                 "部品コード 写成 R/L 成对（如 ABC123R/L、ABC123L/R）的行：\n" +
                 "  一览显示时自动拆成 2 行（ABC123R 与 ABC123L），备注里记「R/L分割：ABC123R/L」；\n" +
                 "  点【保存】后数据库里也是 2 行（数量按原样复制，需要时手工改）。";
-            // 参照元 = 该行的「図番」的前 10 位：画面上允许手工编辑（对照图纸 / 导出 Excel 时方便），
-            // 但登录数据库时统一由 PartBasicInfoRepository.BindInsertParameters 按 ResolveReferenceTag
-            // 覆盖成「図番」的前 10 位（老数据库打开时也会把不等于该值的行改成同样的前 10 位），
-            // 所以点【保存】后画面重新载入会显示回「図番」的前 10 位；
+            // 参照元（基本図 专用，只读）：本图（基本図）的「図番号」—— 来自 classify\PdfInfoList.txt
+            // 的「図番号」列（见 ResolveReferenceSourceDrawingNo）；其它图纸不显示这一列，
+            // 其它图纸的「参照元」是下面的 colSourceTag（基本図 时它改叫「参照先」）
+            AddColumn(ReferenceSourceColumnName, ReferenceSourceHeaderText, 92,
+                DataGridViewContentAlignment.MiddleCenter, true);
+            dgvParts.Columns[ReferenceSourceColumnName].HeaderCell.ToolTipText =
+                ReferenceSourceHeaderToolTipText;
+            // 默认隐藏：只有基本図 时由 ApplyDrawingCategoryColumns 显示
+            dgvParts.Columns[ReferenceSourceColumnName].Visible = false;
+
+            // 参照先（colSourceTag）：基本図 的行 = 部品表「備考」列的参照先（按斜线拆条、前缀补全）；
+            // 其它行 = 该行的「図番」的前 10 位（列头在其它图纸上叫「参照元」）。
+            // 画面上允许手工编辑（对照图纸 / 导出 Excel 时方便），
+            // 但登录数据库时统一由 PartBasicInfoRepository.BindInsertParameters 按上面的规则写入
+            // （老数据库打开时也会把不等于该值的行改成同样的值），
+            // 所以点【保存】后画面重新载入会显示回同样的值；
             // 来源分类看后面的「数据来源」列
-            AddColumn(SourceTagColumnName, "参照元", 92, DataGridViewContentAlignment.MiddleCenter, false);
-            // 表头提示：说清楚链接样式 / 按住 Alt 单击打开 PDF，以及「能改，但保存后会被 図番 前 10 位 覆盖」
-            dgvParts.Columns[SourceTagColumnName].HeaderCell.ToolTipText =
-                "参照元 = 这一行的「図番」的前 10 位（登录数据库时由程序统一写入）。\n" +
-                "有值的格子显示成蓝色下划线（链接样式，鼠标悬停是手形光标）：\n" +
-                "  按住 Alt 单击这一格 = 打开该参照元（図番）对应的 PDF 预览（在当前 PDF 所在的文件夹里找；\n" +
-                "  同级的前缀文件夹（如 …\\アセンブリ図\\H467）里也会找；全角半角 / 连字符差异也能匹配）。\n" +
-                "  单纯单击 = 普通编辑；要改这一格：直接单击 / 按 F2 / 直接打字。\n" +
-                "画面上可以手工编辑（导出 Excel 用的是画面上的值），\n" +
-                "但点【保存】后会改回「図番」的前 10 位。";
+            AddColumn(SourceTagColumnName, SourceTagHeaderText, 92, DataGridViewContentAlignment.MiddleCenter, false);
+            // 表头提示：说清楚「基本図 = 備考参照先 / 其它 = 図番前 10 位」、链接样式 / 按住 Alt 单击打开 PDF；
+            // 基本図 时列头改成「参照先」并由 ApplySourceTagHeader 换成对应的提示
+            dgvParts.Columns[SourceTagColumnName].HeaderCell.ToolTipText = SourceTagHeaderToolTipText;
             AddColumn("colHeightMin", "H下限", 64, DataGridViewContentAlignment.MiddleCenter, false);
             AddColumn("colHeightMax", "H上限", 64, DataGridViewContentAlignment.MiddleCenter, false);
             AddColumn("colWidthMin", "W下限", 64, DataGridViewContentAlignment.MiddleCenter, false);
@@ -899,7 +1234,9 @@ namespace MSIFAITOOLS
                     string.Empty,                       // 数量
                     string.Empty,                       // 切断寸法
                     string.Empty,                       // 部品コード
-                    string.Empty,                       // 参照元（保存时按「手工追加」写入）
+                    _drawingCategory == PdfCategory.Basic ? _referenceSourceDrawingNo : string.Empty,
+                                                        // 参照元（基本図 专用，只读）
+                    string.Empty,                       // 参照先（保存时按「手工追加」写入）
                     string.Empty,                       // H下限
                     string.Empty,                       // H上限
                     string.Empty,                       // W下限
@@ -977,7 +1314,7 @@ namespace MSIFAITOOLS
 
             int insertIndex = source.Index + 1;
 
-            // 按「列集合顺序」逐列复制（列由 InitializePartsGrid 用代码创建，共 22 列；
+            // 按「列集合顺序」逐列复制（列由 InitializePartsGrid 用代码创建，共 23 列；
             // 「行号」列就在最后，随后交给 RenumberRows 统一重排，所以不用单独处理）
             object[] values = new object[dgvParts.Columns.Count];
 
@@ -1452,9 +1789,15 @@ namespace MSIFAITOOLS
                 {
                     // 未修改的行沿用原来的来源与登录时间
                     part.SourceKind = origin.SourceKind ?? string.Empty;
-                    // 「参照元」不取画面上的值（画面上可以手工编辑，只影响「保存 Excel」导出）：
-                    // 登录数据库时由仓储统一按「図番」前 10 位覆盖，见 PartBasicInfoRepository.BindInsertParameters
-                    part.SourceTag = origin.SourceTag ?? string.Empty;
+                    // 「参照元」：
+                    //   · 基本図 的行 = 部品表「備考」的参照先（画面可以改，改了就按画面值登录）；
+                    //   · 其它行不取画面上的值（画面上可以手工编辑，只影响「保存 Excel」导出）：
+                    //     登录数据库时由仓储统一按「図番」前 10 位覆盖，
+                    //     见 PartBasicInfoRepository.BindInsertParameters
+                    part.SourceTag = string.Equals(origin.SourceKind, PartSourceKind.CmdBasic,
+                        StringComparison.Ordinal)
+                        ? GetCellText(row, SourceTagColumnName)
+                        : origin.SourceTag ?? string.Empty;
                     part.SourceFile = origin.SourceFile ?? string.Empty;
                     part.PdfFile = string.IsNullOrEmpty(origin.PdfFile) ? _pdfPath : origin.PdfFile;
                     part.LoginTime = origin.LoginTime ?? string.Empty;
@@ -1584,7 +1927,7 @@ namespace MSIFAITOOLS
             return indexes.ToArray();
         }
 
-        /// <summary>「保存 Excel」：把画面当前内容导出成 <c>a_&lt;図番&gt;.xlsx</c>。</summary>
+        /// <summary>「保存 Excel」：把画面当前内容导出成 <c>a_&lt;図番&gt;.xlsx</c>（要領図 时 <c>y_&lt;図番&gt;.xlsx</c>）。</summary>
         private void BtnSaveExcel_Click(object sender, EventArgs e)
         {
             ExportToExcel();
@@ -1592,7 +1935,8 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 把画面当前显示的内容（含尚未保存到数据库的修改）导出成
-        /// <c>&lt;PDF 文件夹&gt;\AiAppData\output\AssyDwg\a_&lt;図番&gt;.xlsx</c>。
+        /// <c>&lt;PDF 文件夹&gt;\AiAppData\output\AssyDwg\a_&lt;図番&gt;.xlsx</c>
+        /// （要領図 时是 <c>output\YoryoDwg\y_&lt;図番&gt;.xlsx</c>）。
         ///
         /// <para>
         /// 只导出必要列（见 <see cref="ExportColumnNames"/>），行顺序 = 画面顺序；
@@ -1607,8 +1951,9 @@ namespace MSIFAITOOLS
         /// </para>
         ///
         /// <para>
-        /// 工作表名固定写「アセンブリ図」（<see cref="ExportSheetName"/>），不再用図番 ——
-        /// 文件里只有这一张表，図番 已经体现在文件名（<c>a_&lt;図番&gt;.xlsx</c>）上。
+        /// 工作表名：アッセンブリ図 / 基本図 固定写「アセンブリ図」（<see cref="ExportSheetName"/>），
+        /// 要領図 写「要領図」（<see cref="ExportInstructionSheetName"/>）——
+        /// 文件里只有这一张表，図番 已经体现在文件名上。
         /// </para>
         /// </summary>
         /// <returns>true = 已导出；false = 未导出（无図番 / 无数据 / 用户取消 / 写入失败）。</returns>
@@ -1660,7 +2005,8 @@ namespace MSIFAITOOLS
                 return false;
             }
 
-            string filePath = Path.Combine(outputDirectory, ExportFileNamePrefix + _drawingNo + ".xlsx");
+            string filePath = Path.Combine(outputDirectory,
+                ResolveExcelFileNamePrefix() + _drawingNo + ".xlsx");
 
             if (File.Exists(filePath) &&
                 ShowMessage("文件已存在，要覆盖吗？\n\n" + filePath, "确认覆盖",
@@ -1681,7 +2027,7 @@ namespace MSIFAITOOLS
 
             try
             {
-                XlsxSheetWriter.WriteSheet(filePath, ExportSheetName, ExportColumnHeaders, rows,
+                XlsxSheetWriter.WriteSheet(filePath, ResolveExcelSheetName(), ExportColumnHeaders, rows,
                     ExportColumnWidths, ExportNumericColumnIndexes);
             }
             catch (IOException ex)
@@ -1710,7 +2056,11 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 计算「保存 Excel」的导出目录（只计算路径，不创建目录）：
-        /// <c>&lt;PDF 文件夹&gt;\AiAppData\output\AssyDwg</c>。
+        /// <list type="bullet">
+        ///   <item>アッセンブリ図 / 基本図：<c>&lt;PDF 文件夹&gt;\AiAppData\output\AssyDwg</c>；</item>
+        ///   <item>要領図：<c>&lt;PDF 文件夹&gt;\AiAppData\output\YoryoDwg</c>
+        ///     （文件名前缀 <c>y_</c>、工作表名「要領図」，见 <see cref="ExportInstructionDrawingFolderName"/>）。</item>
+        /// </list>
         /// 找不到 PDF 所在文件夹（未指定 PDF / 文件夹已删除）时返回 <c>null</c>。
         /// </summary>
         private string ResolveExcelOutputDirectory()
@@ -1725,7 +2075,50 @@ namespace MSIFAITOOLS
             return Path.Combine(
                 PdfSplitService.GetOutputRoot(pdfFolder),
                 ExportOutputFolderName,
-                ExportDrawingFolderName);
+                ResolveExcelDrawingFolderName());
+        }
+
+        /// <summary>
+        /// 当前画面是否按「要領図」处理：主画面传来的分类是 要領図，或分类未知但表格里全是
+        /// <see cref="PartSourceKind.CmdYoryo"/> 的行（单独打开画面时的兜底）。
+        /// 导出目录 / 文件名前缀 / 工作表名都按它切换（与标题 <see cref="ResolveBaseTitle"/> 一致）。
+        /// </summary>
+        private bool IsInstructionDrawing()
+        {
+            return _drawingCategory == PdfCategory.Instruction ||
+                (_drawingCategory == PdfCategory.Unknown && ResolveBaseTitle() == InstructionTitleText);
+        }
+
+        /// <summary>
+        /// 导出目录的二级子文件夹名：要領図 → <see cref="ExportInstructionDrawingFolderName"/>，
+        /// 其它图纸 → <see cref="ExportDrawingFolderName"/>（与以前的导出位置完全一样）。
+        /// </summary>
+        private string ResolveExcelDrawingFolderName()
+        {
+            return IsInstructionDrawing()
+                ? ExportInstructionDrawingFolderName
+                : ExportDrawingFolderName;
+        }
+
+        /// <summary>
+        /// 导出文件名前缀：要領図 → <see cref="ExportInstructionFileNamePrefix"/>（<c>y_</c>），
+        /// 其它图纸 → <see cref="ExportFileNamePrefix"/>（<c>a_</c>）。
+        /// </summary>
+        private string ResolveExcelFileNamePrefix()
+        {
+            return IsInstructionDrawing()
+                ? ExportInstructionFileNamePrefix
+                : ExportFileNamePrefix;
+        }
+
+        /// <summary>
+        /// 导出工作表名：要領図 → 「要領図」，其它图纸 → 「アセンブリ図」（<see cref="ExportSheetName"/>）。
+        /// </summary>
+        private string ResolveExcelSheetName()
+        {
+            return IsInstructionDrawing()
+                ? ExportInstructionSheetName
+                : ExportSheetName;
         }
 
         /// <summary>用资源管理器打开指定文件夹（失败只提示，不抛出）。</summary>
@@ -2160,13 +2553,89 @@ namespace MSIFAITOOLS
             Close();
         }
 
-        /// <summary>更新标题（有未保存的修改时追加提示）。</summary>
+        /// <summary>
+        /// 更新标题（<see cref="TitleText"/> / <see cref="BasicTitleText"/> / <see cref="InstructionTitleText"/> + 図番；有未保存的修改时追加提示）。
+        /// </summary>
         private void UpdateTitle()
         {
-            string title = _drawingNo.Length == 0 ? "部品基本信息" : "部品基本信息 - " + _drawingNo;
+            string baseTitle = ResolveBaseTitle();
+            string title = _drawingNo.Length == 0 ? baseTitle : baseTitle + " - " + _drawingNo;
 
             UiLocalization.SetText(this, _isDirty ? title + "　＊有未保存的修改" : title);
             UiLocalization.SetText(btnSave, _isDirty ? "保存 ＊" : "保存");
+        }
+
+        /// <summary>
+        /// 标题的基础部分：
+        /// <list type="number">
+        ///   <item>主画面传来的图纸分类是<b>基本図</b>（<see cref="PdfCategory.Basic"/>）→ <see cref="BasicTitleText"/>。
+        ///     这样即使一行部品都还没登录（还没跑【CMD 分析】）、或者画面上追加了手工行，
+        ///     标题也一直是「基本図部品基本情報」；</item>
+        ///   <item>分类是<b>要領図</b>（<see cref="PdfCategory.Instruction"/>）→ <see cref="InstructionTitleText"/>
+        ///     （同样与有没有行无关）；</item>
+        ///   <item>分类未知（单独打开画面 / 旧调用）时看表格：有行且<b>全部</b>是基本図 的行
+        ///     （数据来源 = <see cref="PartSourceKind.CmdBasic"/>）→ <see cref="BasicTitleText"/>；
+        ///     有行且<b>全部</b>是要領図 的行（数据来源 = <see cref="PartSourceKind.CmdYoryo"/>）→
+        ///     <see cref="InstructionTitleText"/>；</item>
+        ///   <item>其余 → <see cref="TitleText"/>（アッセンブリ図；没有行 / 混合来源时也用它）。</item>
+        /// </list>
+        /// </summary>
+        private string ResolveBaseTitle()
+        {
+            if (_drawingCategory == PdfCategory.Basic)
+            {
+                return BasicTitleText;
+            }
+
+            if (_drawingCategory == PdfCategory.Instruction)
+            {
+                return InstructionTitleText;
+            }
+
+            // 明确是アッセンブリ図 等其它分类时不再按行来源猜：即使这张图暂时只有要領図 行，
+            // 标题也保持该分类的默认标题（行来源判定只用于分类未知的旧调用）
+            if (_drawingCategory != PdfCategory.Unknown)
+            {
+                return TitleText;
+            }
+
+            bool hasRow = false;
+            bool allBasic = true;
+            bool allInstruction = true;
+
+            foreach (DataGridViewRow row in dgvParts.Rows)
+            {
+                if (row == null || row.IsNewRow)
+                {
+                    continue;
+                }
+
+                hasRow = true;
+
+                string sourceKind = GetCellText(row, "colSourceKind");
+
+                if (!string.Equals(sourceKind, PartSourceKind.CmdBasic, StringComparison.Ordinal))
+                {
+                    allBasic = false;
+                }
+
+                if (!string.Equals(sourceKind, PartSourceKind.CmdYoryo, StringComparison.Ordinal))
+                {
+                    allInstruction = false;
+                }
+            }
+
+            if (!hasRow)
+            {
+                return TitleText;
+            }
+
+            if (allBasic)
+            {
+                return BasicTitleText;
+            }
+
+            return allInstruction ? InstructionTitleText : TitleText;
         }
 
         /// <summary>设置「是否有未保存的修改」并刷新标题、统计标签。</summary>
@@ -2294,7 +2763,11 @@ namespace MSIFAITOOLS
             ApplyRowToolTip(row);
             // ApplyRowToolTip 刚把整行来源提示写进了「部品コード」格；空白部品コード 的行原本还有
             // 「怎么从部品マスタ 推定」的说明，这里重设一次，避免被整行提示盖掉（见 ApplyPartCodeGuess）
-            ApplyPartCodeGuess(row, false);
+            // 基本図 不显示「部品コード」列、也不需要部品CD → 不做补值 / 标色
+            if (_drawingCategory != PdfCategory.Basic)
+            {
+                ApplyPartCodeGuess(row, false);
+            }
         }
 
         /// <summary>
@@ -2512,9 +2985,14 @@ namespace MSIFAITOOLS
                 return UiText.T("CMD 分析 第 1 步「装配图部品入库」：读 plu_table.txt 的部品表 → 按 xy.txt 坐标校验 → 登录部品基本信息");
             }
 
+            if (string.Equals(sourceKind, PartSourceKind.CmdBasic, StringComparison.Ordinal))
+            {
+                return UiText.T("CMD 分析 第 1 步「基本図部品入库」：读 01_基本図_部品機能情報.csv 的部品表 → 備考（参照先）按斜线拆条 → 登录部品基本信息");
+            }
+
             if (string.Equals(sourceKind, PartSourceKind.CmdYoryo, StringComparison.Ordinal))
             {
-                return UiText.T("CMD 分析 第 3 步「要領図部品追加」：读 02_要領図_部品機能情報.csv → 与装配图同名部品合并 → 按項目位置拆分 → 挂在本図番下");
+                return UiText.T("CMD 分析「要領図部品」：读 02_要領図_部品機能情報.csv → 要領図 自己的部品登录在本図番下；第 3 步再把同一份明细挂到装配图下（按項目位置拆分 / 同名合并）");
             }
 
             if (string.Equals(sourceKind, PartSourceKind.CmdTz, StringComparison.Ordinal) ||
@@ -2630,6 +3108,12 @@ namespace MSIFAITOOLS
             DataGridViewCell currentCell = dgvParts.CurrentCell;
             DataGridViewRow selectedRow = currentCell == null ? null : currentCell.OwningRow;
 
+            // 要領図 的画面：行本身就是「要領図 的部品」，没有「装配图行 → 关联要領図行」这层关系
+            if (_drawingCategory == PdfCategory.Instruction)
+            {
+                return;
+            }
+
             if (selectedRow == null || selectedRow.IsNewRow ||
                 !string.Equals(GetCellText(selectedRow, "colSourceKind"), PartSourceKind.CmdAssembly,
                     StringComparison.Ordinal))
@@ -2694,7 +3178,7 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 链接列（「部品図番」/「参照元」）的下划线字体：整个画面只建一个（<see cref="OnFormClosed"/> 里释放），
+        /// 链接列（「部品図番」/「参照元」/「参照先」）的下划线字体：整个画面只建一个（<see cref="OnFormClosed"/> 里释放），
         /// 避免每行都 new 一个 Font（GDI 句柄越用越多）。
         /// </summary>
         private Font ResolveLinkColumnFont()
@@ -2709,7 +3193,7 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 给链接列（「部品図番」/「参照元」）的单元格上链接样式（不动整行背景）：
+        /// 给链接列（「部品図番」/「参照元」/「参照先」）的单元格上链接样式（不动整行背景）：
         /// <b>有值</b> = 蓝色文字（<see cref="LinkColumnForeColor"/>）+ 下划线（按住 Alt 单击这格打开对应 PDF 预览，
         /// 见 <see cref="OpenLinkPreview"/>）；<b>空值</b> = 普通文字（单击照常进入编辑）。
         /// <para>
@@ -2722,6 +3206,7 @@ namespace MSIFAITOOLS
         {
             ApplyLinkColumnStyle(row, PartDrawingNoColumnName);
             ApplyLinkColumnStyle(row, SourceTagColumnName);
+            ApplyLinkColumnStyle(row, ReferenceSourceColumnName);
         }
 
         /// <summary>
@@ -2729,7 +3214,10 @@ namespace MSIFAITOOLS
         /// 有值 → 蓝色 + 下划线；空值 → 恢复成普通文字（继承行 / 表格的字体和颜色）。
         /// </summary>
         /// <param name="row">要处理的行（<c>null</c> / 新增行时忽略）。</param>
-        /// <param name="columnName">链接列的名字（<see cref="PartDrawingNoColumnName"/> / <see cref="SourceTagColumnName"/>）。</param>
+        /// <param name="columnName">
+        /// 链接列的名字（<see cref="PartDrawingNoColumnName"/> / <see cref="SourceTagColumnName"/> /
+        /// <see cref="ReferenceSourceColumnName"/>）。
+        /// </param>
         private void ApplyLinkColumnStyle(DataGridViewRow row, string columnName)
         {
             if (row == null || row.IsNewRow || row.DataGridView == null)
@@ -2833,6 +3321,10 @@ namespace MSIFAITOOLS
 
         /// <summary>
         /// 「部品コード」为空的行：按「部品名」自动补部品コード，并把该单元格上色（提醒需要人工确认）。
+        /// <para>
+        /// <b>基本図 的画面不调用这个方法</b>：基本図 不显示「部品コード」列、也不需要部品CD
+        /// （见 <see cref="BasicHiddenColumnNames"/> / <see cref="ApplyDrawingCategoryColumns"/>）。
+        /// </para>
         /// <para>
         /// ① <b>先查部材 mapping 表</b>（SQL Server <c>DL_BuhinBuzaiMapping</c>：部品名 → 部品CD，
         /// 见 <see cref="BuhinBuzaiMappingCatalog.GetBuhinCdsByBuhinName"/>）：
@@ -3216,10 +3708,10 @@ namespace MSIFAITOOLS
         ///   <item><b>右键</b>（<see cref="_rightClickInProgress"/>）→ 只弹右键菜单（插入行 / 删除行），不进入编辑；</item>
         ///   <item>「部材名」→ 打开「选择部材名」窗口（<see cref="ShowMemberNamePicker"/>），不进入普通编辑；</item>
         ///   <item>「部品コード」→ 打开「选择部品コード」窗口（<see cref="ShowPartCodePicker"/>），不进入普通编辑；</item>
-        ///   <item>「部品図番」/「参照元」→ <b>按住 Alt 单击有值格</b>才打开这一格的值对应的 PDF 预览
+        ///   <item>「部品図番」/「参照元」/「参照先」→ <b>按住 Alt 单击有值格</b>才打开这一格的值对应的 PDF 预览
         ///         （<see cref="OpenLinkPreview"/>），不进入编辑；<b>单纯单击</b>（或空值）照常进入编辑；</item>
         ///   <item>「行号」（最左侧）→ <b>选中整行</b>（Excel 那样；按住 Ctrl 可多选），不进入编辑（见 <see cref="SelectWholeRow"/>）；</item>
-        ///   <item>其它只读列（数据来源 / 登录时间）→ 只选中单元格；</item>
+        ///   <item>其它只读列（基本図 的「参照元」/ 数据来源 / 登录时间）→ 只选中单元格；</item>
         ///   <item>其它列 → 选中 + 进入编辑 + 全选（再打一个字就替换掉原来的值）。</item>
         /// </list>
         /// </summary>
@@ -3243,21 +3735,36 @@ namespace MSIFAITOOLS
 
             DataGridViewCell cell = dgvParts.Rows[e.RowIndex].Cells[e.ColumnIndex];
 
+            if (cell == null || dgvParts.ReadOnly)
+            {
+                return;
+            }
+
             // 行号列（Excel 最左侧的行号栏）：点一下 = 选中整行，不进入编辑
             // （列本身也是只读的，下面是普通「只读列」分支的前面）
-            if (cell != null && IsRowNumberColumn(cell.OwningColumn))
+            if (IsRowNumberColumn(cell.OwningColumn))
             {
                 SelectWholeRow(cell.OwningRow);
                 return;
             }
 
-            if (cell == null || dgvParts.ReadOnly || cell.ReadOnly)
+            // Ctrl / Shift 按下时是「多选单元格」（【删除行】一次删多行）→ 只选中，不进入编辑
+            if ((Control.ModifierKeys & (Keys.Control | Keys.Shift)) != Keys.None)
             {
                 return;
             }
 
-            // Ctrl / Shift 按下时是「多选单元格」（【删除行】一次删多行）→ 只选中，不进入编辑
-            if ((Control.ModifierKeys & (Keys.Control | Keys.Shift)) != Keys.None)
+            if (IsLinkColumn(cell.OwningColumn) &&
+                (Control.ModifierKeys & Keys.Alt) == Keys.Alt &&
+                OpenLinkPreview(cell.OwningRow, cell.OwningColumn))
+            {
+                // 「部品図番」/「参照元」/「参照先」：按住 Alt 单击有值格 = 打开对应的 PDF 预览
+                // （单纯单击不进来 = 照常编辑；空值时 OpenLinkPreview 返回 false，照常进入编辑）
+                return;
+            }
+
+            // 只读列（基本図 的「参照元」/「数据来源」/「登录时间」等）：只选中，不进入编辑
+            if (cell.ReadOnly)
             {
                 return;
             }
@@ -3273,15 +3780,6 @@ namespace MSIFAITOOLS
             {
                 // 部品コード 是「按部品名 从部品マスタ / 部材 mapping 里挑一个」的列 → 用选择窗口写
                 ShowPartCodePicker(cell);
-                return;
-            }
-
-            if (IsLinkColumn(cell.OwningColumn) &&
-                (Control.ModifierKeys & Keys.Alt) == Keys.Alt &&
-                OpenLinkPreview(cell.OwningRow, cell.OwningColumn))
-            {
-                // 「部品図番」/「参照元」：按住 Alt 单击有值格 = 打开对应的 PDF 预览
-                // （单纯单击不进来 = 照常编辑；空值时 OpenLinkPreview 返回 false，照常进入编辑）
                 return;
             }
 
@@ -3301,12 +3799,22 @@ namespace MSIFAITOOLS
         }
 
         /// <summary>
-        /// 这一列是不是链接列（「部品図番」/「参照元」）：有值的格子显示链接样式（蓝色 + 下划线、手形光标），
-        /// 按住 Alt 单击打开对应 PDF 预览（见 <see cref="ApplyLinkColumnStyles"/> / <see cref="OpenLinkPreview"/>）。
+        /// 这一列是不是「参照元」（<see cref="ReferenceSourceColumnName"/>：基本図 专用，只读，
+        /// 内容 = 本图的図番号）。
+        /// </summary>
+        private static bool IsReferenceSourceColumn(DataGridViewColumn column)
+        {
+            return column != null && string.Equals(column.Name, ReferenceSourceColumnName, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// 这一列是不是链接列（「部品図番」/「参照元」/「参照先」）：有值的格子显示链接样式
+        /// （蓝色 + 下划线、手形光标），按住 Alt 单击打开对应 PDF 预览
+        /// （见 <see cref="ApplyLinkColumnStyles"/> / <see cref="OpenLinkPreview"/>）。
         /// </summary>
         private static bool IsLinkColumn(DataGridViewColumn column)
         {
-            return IsPartDrawingNoColumn(column) || IsSourceTagColumn(column);
+            return IsPartDrawingNoColumn(column) || IsSourceTagColumn(column) || IsReferenceSourceColumn(column);
         }
 
         /// <summary>
@@ -3327,7 +3835,7 @@ namespace MSIFAITOOLS
         /// </para>
         /// </summary>
         /// <param name="row">Alt + 单击的单元格所在行。</param>
-        /// <param name="column">Alt + 单击的链接列（「部品図番」/「参照元」）。</param>
+        /// <param name="column">Alt + 单击的链接列（「部品図番」/「参照元」/「参照先」）。</param>
         /// <returns>true = 已处理（这一格有值；不管 PDF 找没找到都不再进入编辑）；false = 空值 / 非链接列。</returns>
         private bool OpenLinkPreview(DataGridViewRow row, DataGridViewColumn column)
         {
@@ -3336,8 +3844,11 @@ namespace MSIFAITOOLS
                 return false;
             }
 
+            bool referenceSource = IsReferenceSourceColumn(column);
             bool sourceTag = IsSourceTagColumn(column);
-            string columnName = sourceTag ? SourceTagColumnName : PartDrawingNoColumnName;
+            string columnName = referenceSource
+                ? ReferenceSourceColumnName
+                : (sourceTag ? SourceTagColumnName : PartDrawingNoColumnName);
             string value = GetCellText(row, columnName);
 
             if (value.Length == 0)
@@ -3345,16 +3856,19 @@ namespace MSIFAITOOLS
                 return false;
             }
 
-            string pdfPath = sourceTag ? ResolveSourceTagPdfPath(value) : ResolvePartDrawingPdfPath(value);
+            // 参照元（基本図 专用）/ 参照先 都是「図番」→ 同一套查找规则（先当前文件夹，再同级前缀文件夹）
+            string pdfPath = (sourceTag || referenceSource)
+                ? ResolveSourceTagPdfPath(value)
+                : ResolvePartDrawingPdfPath(value);
 
             if (pdfPath == null)
             {
                 string folder = ResolvePdfSearchFolder();
-                string message = sourceTag
-                    ? "找不到参照元「" + value + "」对应的 PDF 文件。\n搜索文件夹：" +
-                      (folder.Length == 0 ? UiText.T("(未指定)") : folder)
-                    : "找不到部品図番「" + value + "」对应的 PDF 文件。\n搜索文件夹：" +
-                      (folder.Length == 0 ? UiText.T("(未指定)") : folder);
+                string displayName = referenceSource
+                    ? ReferenceSourceHeaderText
+                    : (sourceTag ? ResolveSourceTagDisplayName() : "部品図番");
+                string message = "找不到" + displayName + "「" + value + "」对应的 PDF 文件。\n搜索文件夹：" +
+                    (folder.Length == 0 ? UiText.T("(未指定)") : folder);
 
                 ShowMessage(message, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return true;
@@ -4385,17 +4899,22 @@ namespace MSIFAITOOLS
 
             // 部品名 改了 → 重新按部品名 补部品コード（先部材 mapping 表 = 红底，其次部品マスタ = 粉红）；
             // 部品コード 改了 → 只刷新底色标记（手工清空时不要把值自动填回去）
-            if (columnName == "colPartName")
+            // 基本図 不显示「部品コード」列、也不需要部品CD → 不做补值 / 标色
+            if (_drawingCategory != PdfCategory.Basic)
             {
-                ApplyPartCodeGuess(row, true);
-            }
-            else if (columnName == "colPartCode")
-            {
-                ApplyPartCodeGuess(row, false);
+                if (columnName == "colPartName")
+                {
+                    ApplyPartCodeGuess(row, true);
+                }
+                else if (columnName == "colPartCode")
+                {
+                    ApplyPartCodeGuess(row, false);
+                }
             }
 
             // 「部品図番」/「参照元」改了 → 有值 = 链接样式（蓝色 + 下划线），空值 = 普通文字
-            if (columnName == PartDrawingNoColumnName || columnName == SourceTagColumnName)
+            if (columnName == PartDrawingNoColumnName || columnName == SourceTagColumnName ||
+                columnName == ReferenceSourceColumnName)
             {
                 ApplyLinkColumnStyle(row, columnName);
             }
@@ -4597,12 +5116,13 @@ namespace MSIFAITOOLS
                 _relatedYoryoBoldFont = null;
             }
 
-            // 链接列（「部品図番」/「参照元」）的下划线字体同理：先把链接列格子上的引用清掉再释放
+            // 链接列（「部品図番」/「参照元」/「参照先」）的下划线字体同理：先把链接列格子上的引用清掉再释放
             if (_linkColumnFont != null)
             {
                 foreach (DataGridViewRow row in dgvParts.Rows)
                 {
-                    foreach (string columnName in new[] { PartDrawingNoColumnName, SourceTagColumnName })
+                    foreach (string columnName in new[]
+                        { PartDrawingNoColumnName, SourceTagColumnName, ReferenceSourceColumnName })
                     {
                         DataGridViewColumn column = dgvParts.Columns[columnName];
 

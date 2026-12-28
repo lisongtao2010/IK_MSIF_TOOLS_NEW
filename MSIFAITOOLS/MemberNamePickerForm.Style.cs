@@ -417,7 +417,7 @@ namespace MSIFAITOOLS
                 return;
             }
 
-            SendMessage(txtFilter.Handle, EmSetCueBanner, (IntPtr)1, UiText.T("检索部材名（直接打字过滤）"));
+            SendMessage(txtFilter.Handle, EmSetCueBanner, (IntPtr)1, UiText.T("检索部材名 / 部品名（直接打字过滤）"));
         }
 
         /// <summary>切换界面语言：重写检索框的灰色提示（它不是控件文字，不在自动切换范围内）。</summary>

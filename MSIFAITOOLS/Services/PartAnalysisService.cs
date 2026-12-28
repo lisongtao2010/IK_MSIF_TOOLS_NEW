@@ -11,7 +11,7 @@ namespace MSIFAITOOLS.Services
         /// <summary>没有 plu_table.txt（尚未执行分解）。</summary>
         MissingTableFile,
 
-        /// <summary>【CMD 分析】没有 01_アッセンブリ図_部品機能情報.csv（CadPartSplitter 未生成）。</summary>
+        /// <summary>【CMD 分析】没有部品表文件（アッセンブリ図 的 01 CSV / 基本図 的 tables / 要領図 的 02 CSV）。</summary>
         MissingLtStep1File,
 
         /// <summary>AI 没有提取到部品明细（无符合表头或番号不连续等）。</summary>
@@ -72,7 +72,7 @@ namespace MSIFAITOOLS.Services
         /// <summary>各 PDF 的处理结果。</summary>
         public IList<PartAnalysisFileResult> Files { get; private set; }
 
-        /// <summary>一览中被判定为アッセンブリ図 的 PDF 数量。</summary>
+        /// <summary>一览中被判定为 アッセンブリ図 / 基本図 / 要領図 的 PDF 数量。</summary>
         public int TargetCount { get; set; }
 
         /// <summary>成功登录的 PDF 数量。</summary>
@@ -81,7 +81,7 @@ namespace MSIFAITOOLS.Services
         /// <summary>没有提取到部品数据的 PDF 数量。</summary>
         public int NoDataFileCount { get; set; }
 
-        /// <summary>缺少表格文件的 PDF 数量。</summary>
+        /// <summary>缺少部品表文件（01 CSV / tables / 02 CSV）的 PDF 数量。</summary>
         public int MissingTableFileCount { get; set; }
 
         /// <summary>失败的 PDF 数量。</summary>
@@ -155,9 +155,14 @@ namespace MSIFAITOOLS.Services
     }
 
     /// <summary>
-    /// AI 分析编排服务：遍历一览中分类为「アッセンブリ図」的 PDF，
+    /// AI 分析编排服务（历史实现：只处理アッセンブリ図）：遍历一览中分类为「アッセンブリ図」的 PDF，
     /// 用 AI 解析其 plu_table.txt 取得【部品基本信息列表】，
     /// 用 xy.txt 的文字坐标校验，最后登录到 SQLite 的部品基本信息表。
+    /// <para>
+    /// 当前主界面【AI 分析】按钮已改为「特注品记录的数量设定」，本类的 AnalyzeAndSave 仅供兼容 / 回退；
+    /// 【CMD 分析】只复用 <see cref="SelectAssemblyTargets"/> / <see cref="SelectBasicTargets"/> /
+    /// <see cref="SelectInstructionTargets"/> 这些静态工具。
+    /// </para>
     /// </summary>
     internal sealed class PartAnalysisService
     {
@@ -372,6 +377,73 @@ namespace MSIFAITOOLS.Services
                 }
 
                 if (item.Category == PdfCategory.Assembly)
+                {
+                    targets.Add(item);
+                }
+            }
+
+            return targets;
+        }
+
+        /// <summary>
+        /// 从一览中挑出<b>「基本図」</b>（分类来自 PdfInfoList.txt，本画面不改判）。
+        /// <para>
+        /// 【CMD 分析】第 1 步除了アッセンブリ図 也处理基本図：基本図 的部品表「備考」列写着
+        /// <b>参照先</b>（如 <c>H310C10004/C10011/C10018</c>），入库时按斜线拆条、每条「参照元」= 一个参照先
+        /// （见 <see cref="CmdPartAnalyzer.SplitReferenceTagRows"/>）。
+        /// </para>
+        /// </summary>
+        public static List<PdfClassification> SelectBasicTargets(IList<PdfClassification> classifications)
+        {
+            List<PdfClassification> targets = new List<PdfClassification>();
+
+            if (classifications == null)
+            {
+                return targets;
+            }
+
+            foreach (PdfClassification item in classifications)
+            {
+                if (item == null || string.IsNullOrEmpty(item.FilePath))
+                {
+                    continue;
+                }
+
+                if (item.Category == PdfCategory.Basic)
+                {
+                    targets.Add(item);
+                }
+            }
+
+            return targets;
+        }
+
+        /// <summary>
+        /// 从一览中挑出<b>「要領図」</b>（分类来自 PdfInfoList.txt，本画面不改判）。
+        /// <para>
+        /// 【CMD 分析】第 1 步除了アッセンブリ図 / 基本図 也处理要領図：要領図 自身的部品表
+        /// <c>02_要領図_部品機能情報.csv</c> 直接登录到该要領図 的図番下，
+        /// 这样【部品信息】打开要領図 的 PDF 时也能看到它自己的部品明细
+        /// （第 3 步「要領図部品追加」仍负责把同一份明细挂到装配图名下）。
+        /// </para>
+        /// </summary>
+        public static List<PdfClassification> SelectInstructionTargets(IList<PdfClassification> classifications)
+        {
+            List<PdfClassification> targets = new List<PdfClassification>();
+
+            if (classifications == null)
+            {
+                return targets;
+            }
+
+            foreach (PdfClassification item in classifications)
+            {
+                if (item == null || string.IsNullOrEmpty(item.FilePath))
+                {
+                    continue;
+                }
+
+                if (item.Category == PdfCategory.Instruction)
                 {
                     targets.Add(item);
                 }

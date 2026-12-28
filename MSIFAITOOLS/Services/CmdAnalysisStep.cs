@@ -88,7 +88,8 @@ namespace MSIFAITOOLS.Services
     ///         （品種 / 部品名 / 枠区分 / 部品コード / 員数 / 追加対応特注寸法，取不到值的列留空）。
     ///         <b>不依赖数据库</b>，所以排在所有步骤之前；</item>
     ///   <item><b>第 1 步 装配图部品入库</b>（旧称「阶段 A」，<see cref="CmdPartAnalyzer"/>）：
-    ///         读 <c>01_アッセンブリ図_部品機能情報.csv</c> → 建行 → <c>xy.txt</c> 坐标校验 → 入库；</item>
+    ///         アッセンブリ図 读 <c>01_アッセンブリ図_部品機能情報.csv</c>；基本図 读 <c>tables\table_NN.csv</c>
+    ///         （表头含「番号 + 部品名」的那张）→ 建行 → <c>xy.txt</c> 坐标校验 → 入库；</item>
     ///   <item><b>第 2 步 圈号拆分</b>（旧称「阶段 A2」，<see cref="CmdCalloutPartSplitter"/>）：
     ///         按 <c>parts_info.json</c> 的圈号（<c>callouts</c>）把装配图部品按位置拆成多条；</item>
     ///   <item><b>第 3 步 要領図部品追加</b>（旧称「阶段 B」，<see cref="CmdInstructionPartCollector"/>）：
@@ -212,9 +213,11 @@ namespace MSIFAITOOLS.Services
         public static readonly CmdAnalysisStep PrepareStep = new CmdAnalysisStep(PrepareNumber, PrepareCode,
             PrepareName, "【开始分解】调用 CadPartSplitter 分割并生成分类清单 PdfInfoList.txt");
 
-        /// <summary>第 1 步：装配图部品入库。</summary>
+        /// <summary>第 1 步：装配图 / 基本図 / 要領図 部品入库。</summary>
         public static readonly CmdAnalysisStep AssemblyStep = new CmdAnalysisStep(AssemblyNumber, AssemblyCode,
-            AssemblyName, "读 01_アッセンブリ図_部品機能情報.csv → 建行 → xy.txt 校验 → 入库");
+            AssemblyName, "アッセンブリ図：读 01_アッセンブリ図_部品機能情報.csv；基本図：读 tables\\table_NN.csv" +
+            "（表头含「番号 + 部品名」的那张）；要領図：读 02_要領図_部品機能情報.csv → 建行 → xy.txt 校验 → 入库" +
+            "（基本図 的 備考 参照先按斜线拆条）");
 
         /// <summary>第 2 步：圈号拆分。</summary>
         public static readonly CmdAnalysisStep CalloutSplitStep = new CmdAnalysisStep(CalloutSplitNumber,

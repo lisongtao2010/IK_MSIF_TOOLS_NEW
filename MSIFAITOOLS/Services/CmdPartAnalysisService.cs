@@ -7,8 +7,8 @@ using System.Text;
 namespace MSIFAITOOLS.Services
 {
     /// <summary>
-    /// 【CMD 分析】编排服务：遍历一览中分类为「アッセンブリ図」的 PDF，
-    /// 读取 CadPartSplitter 生成的 <c>01_アッセンブリ図_部品機能情報.csv</c>（旧名 <c>LT_STEP1.csv</c>，<b>不调用 AI</b>），
+    /// 【CMD 分析】编排服务：遍历一览中分类为「アッセンブリ図」/「基本図」/「要領図」的 PDF，
+    /// 读取 CadPartSplitter 生成的部品表（<b>不调用 AI</b>），
     /// 用 <c>xy.txt</c> 校验后登录到与【AI 分析】完全相同的 SQLite 表
     /// （<see cref="PartBasicInfoRepository.TableName"/>）。
     ///
@@ -20,7 +20,8 @@ namespace MSIFAITOOLS.Services
     ///
     /// 与【AI 分析】（<see cref="PartAnalysisService"/>）的区别只在「数据从哪儿来」：
     ///   · AI 分析：plu_table.txt → 送 AI → 解析 AI 返回结果；
-    ///   · CMD 分析：01_アッセンブリ図_部品機能情報.csv → 本工具自己的列名映射 → 部品明细。
+    ///   · CMD 分析：アッセンブリ図 的 01 CSV / 基本図 的 tables / 要領図 的 02 CSV
+    ///     → 本工具自己的列名映射 → 部品明细。
     /// 入库方式、校验状态、部品信息画面的显示方式完全一致（同一 DB / 同一表）。
     ///
     /// 点一次【CMD 分析】依次执行 <b>第 0 步 + 最前面 1 步 + 第 1~6 步</b>（名字与日志前缀见 <see cref="CmdAnalysisSteps"/>，
@@ -33,7 +34,14 @@ namespace MSIFAITOOLS.Services
     ///   <item><b>最前面 特注品 CSV 生成</b>（<see cref="CmdSpecialProductCsvExporter"/>，不占步骤编号）：
     ///         遍历 PDF 文件夹下的 <c>*.xlsx</c>，文件名第 5 位是 <c>Z</c>（特注品）的读部品表，
     ///         写 <c>AiAppData\&lt;文件名&gt;\特注品.csv</c>。<b>不碰数据库</b>；</item>
-    ///   <item><b>第 1 步 装配图部品入库</b>（旧称「阶段 A」；<see cref="CmdPartAnalyzer"/>）；</item>
+    ///   <item><b>第 1 步 装配图 / 基本図 / 要領図 部品入库</b>（旧称「阶段 A」；<see cref="CmdPartAnalyzer"/>）——
+    ///         アッセンブリ図 读 <c>01_アッセンブリ図_部品機能情報.csv</c>；
+    ///         基本図 读 CadPartSplitter 落盘的原始表格 <c>tables\table_NN.csv</c>
+    ///         （表头同时含「番号」「部品名」的那张就是部品表；没有 tables 目录时退回
+    ///         <c>01_基本図_部品機能情報.csv</c> / <c>01_アッセンブリ図_部品機能情報.csv</c>）；
+    ///         要領図 读该要領図 自己的 <c>02_要領図_部品機能情報.csv</c>（登录到要領図 的図番下）。
+    ///         基本図 的部品表「備考」列是<b>参照先</b>
+    ///         （斜线分隔时按斜线拆条、前缀补全，见 <see cref="CmdPartAnalyzer.SplitReferenceTagRows"/>）；</item>
     ///   <item><b>第 2 步 圈号拆分</b>（旧称「阶段 A2」；<see cref="CmdCalloutPartSplitter"/>）；</item>
     ///   <item><b>第 3 步 要領図部品追加</b>（旧称「阶段 B」；<see cref="CmdInstructionPartCollector"/>）；</item>
     ///   <item><b>第 4 步 特注品.json 部品追加</b>（<see cref="CmdTzPartCollector"/>）。</item>
@@ -108,9 +116,22 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
-        /// 分析一览中「アッセンブリ図」的 PDF 并登录到 SQLite，返回汇总结果。
-        /// 每个 PDF 的数据来源：&lt;输出根目录&gt;\&lt;図番号&gt;\01_アッセンブリ図_部品機能情報.csv
-        /// （多页 PDF 第 2 页起为 &lt;図番号&gt;_P2\01_アッセンブリ図_部品機能情報.csv）。
+        /// 分析一览中「アッセンブリ図」/「基本図」/「要領図」的 PDF 并登录到 SQLite，返回汇总结果。
+        /// 每个 PDF 的数据来源：
+        /// <list type="bullet">
+        ///   <item>アッセンブリ図：&lt;输出根目录&gt;\&lt;図番号&gt;\01_アッセンブリ図_部品機能情報.csv
+        ///     （多页 PDF 第 2 页起为 &lt;図番号&gt;_P2\ 下同名文件）；</item>
+        ///   <item>基本図：&lt;输出根目录&gt;\&lt;図番号&gt;\tables\table_NN.csv —— CadPartSplitter 落盘的原始表格，
+        ///     表头同时含「番号」「部品名」的那张才是部品表；没有 tables 目录时退回
+        ///     <c>01_基本図_部品機能情報.csv</c> / <c>01_アッセンブリ図_部品機能情報.csv</c>；</item>
+        ///   <item>要領図：&lt;输出根目录&gt;\&lt;図番号&gt;\02_要領図_部品機能情報.csv
+        ///     （目录名可能带「要領図」，按図番前缀定位，见
+        ///     <see cref="CmdInstructionPartCollector.LocateYoryoPartSources"/>）。</item>
+        /// </list>
+        /// <para>
+        /// 基本図 的部品表「備考」列是<b>参照先</b>：斜线分隔时按斜线拆条（<see cref="CmdPartAnalyzer.SplitReferenceTagRows"/>），
+        /// 每条「参照元」= 一个参照先（省略的前缀补全）。
+        /// </para>
         /// </summary>
         /// <param name="classifications">一览（分类结果）数据。</param>
         /// <param name="outputDirectory">分解输出根目录（&lt;PDF 文件夹&gt;\AiAppData）。</param>
@@ -183,7 +204,10 @@ namespace MSIFAITOOLS.Services
             PartAnalysisSummary summary = new PartAnalysisSummary(databasePath);
 
             PartAnalysisService.ReportLog(onLog, LogKind.Info,
-                "数据来源：" + CmdPartAnalyzer.LtStep1FileName + "（CadPartSplitter 生成，不调用 AI）");
+                "数据来源：" + CmdPartAnalyzer.LtStep1FileName + "（" + PdfCategoryNames.Assembly + "）/ " +
+                CmdPartAnalyzer.TablesFolderName + "\\table_*.csv（" + PdfCategoryNames.Basic + "）/ " +
+                CmdInstructionPartCollector.YoryoPartFileName + "（" + PdfCategoryNames.Instruction +
+                "）—— CadPartSplitter 生成，不调用 AI");
             PartAnalysisService.ReportLog(onLog, LogKind.Info, "部品基本信息数据库：" + databasePath);
             bool runAssembly = stepKind == CmdAnalysisStepKind.All || stepKind == CmdAnalysisStepKind.Assembly;
             bool runCalloutSplit = stepKind == CmdAnalysisStepKind.All || stepKind == CmdAnalysisStepKind.CalloutSplit;
@@ -230,19 +254,31 @@ namespace MSIFAITOOLS.Services
             }
 
             List<PdfClassification> targets = PartAnalysisService.SelectAssemblyTargets(classifications);
+            // 基本図 也做第 1 步：基本図 的部品表「備考」列写着参照先（如 H310C10004/C10011/C10018），
+            // 入库时按斜线拆条、每条「参照元」= 一个参照先（见 CmdPartAnalyzer.SplitReferenceTagRows）
+            List<PdfClassification> basicTargets = PartAnalysisService.SelectBasicTargets(classifications);
+            // 要領図 也做第 1 步：读该要領図 自己的 02_要領図_部品機能情報.csv，
+            // 登录到要領図 的図番下（第 3 步仍负责把同一份明细挂到装配图名下）
+            List<PdfClassification> instructionTargets =
+                PartAnalysisService.SelectInstructionTargets(classifications);
 
-            if (targets.Count == 0)
+            if (targets.Count == 0 && basicTargets.Count == 0 && instructionTargets.Count == 0)
             {
                 PartAnalysisService.ReportLog(onLog, LogKind.Warning,
-                    "一览中没有分类为「" + PdfCategoryNames.Assembly + "」的 PDF，无需分析。");
+                    "一览中没有分类为「" + PdfCategoryNames.Assembly + "」/「" +
+                    PdfCategoryNames.Basic + "」/「" + PdfCategoryNames.Instruction +
+                    "」的 PDF，无需分析。");
 
                 return summary;
             }
 
-            summary.TargetCount = targets.Count;
+            summary.TargetCount = targets.Count + basicTargets.Count + instructionTargets.Count;
 
-            PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format("待分析「{0}」PDF：{1} 个",
-                PdfCategoryNames.Assembly, targets.Count));
+            PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
+                "待分析「{0}」PDF：{1} 个 / 「{2}」PDF：{3} 个 / 「{4}」PDF：{5} 个",
+                PdfCategoryNames.Assembly, targets.Count,
+                PdfCategoryNames.Basic, basicTargets.Count,
+                PdfCategoryNames.Instruction, instructionTargets.Count));
 
             using (PartBasicInfoRepository repository = new PartBasicInfoRepository(databasePath))
             {
@@ -250,6 +286,15 @@ namespace MSIFAITOOLS.Services
                 {
                     PartAnalysisService.ReportLog(onLog, LogKind.Info,
                         "  " + PartBasicInfoRepository.LastMigrationMessage);
+                }
+
+                if (!runAssembly && targets.Count == 0)
+                {
+                    // 只有基本図（没有アッセンブリ図）：第 2~6 步都以アッセンブリ図 为对象，直接结束
+                    PartAnalysisService.ReportLog(onLog, LogKind.Info,
+                        "没有「" + PdfCategoryNames.Assembly + "」的 PDF，第 2~6 步跳过。");
+
+                    return summary;
                 }
 
                 if (!runAssembly && !HasSavedRows(repository, targets))
@@ -265,17 +310,42 @@ namespace MSIFAITOOLS.Services
                 {
                     CmdPartAnalyzer analyzer = new CmdPartAnalyzer();
 
-                    // 第 1 步：装配图部品入库（读 01_アッセンブリ図_部品機能情報.csv → 建行 → xy.txt 校验 → 入库）
+                    // 第 1 步：装配图 / 基本図 / 要領図 部品入库（读部品表 → 建行 → xy.txt 校验 → 入库）
                     PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Empty);
                     PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
-                        "{0}读 {1} → 建行 → {2} 校验 → 入库（{3} 个 PDF）",
+                        "{0}读 {1}（{2}）/ {3}\\table_*.csv（{4}）/ {5}（{6}）→ 建行 → {7} 校验 → 入库" +
+                        "（{8} 个 PDF：{9} + {10} + {11}）",
                         CmdAnalysisSteps.AssemblyStep.LogHeader, CmdPartAnalyzer.LtStep1FileName,
-                        PdfSplitService.XyFileName, targets.Count));
+                        PdfCategoryNames.Assembly, CmdPartAnalyzer.TablesFolderName, PdfCategoryNames.Basic,
+                        CmdInstructionPartCollector.YoryoPartFileName, PdfCategoryNames.Instruction,
+                        PdfSplitService.XyFileName,
+                        targets.Count + basicTargets.Count + instructionTargets.Count,
+                        targets.Count, basicTargets.Count, instructionTargets.Count));
 
-                    for (int index = 0; index < targets.Count; index++)
+                    int total = targets.Count + basicTargets.Count + instructionTargets.Count;
+                    int index = 0;
+
+                    foreach (PdfClassification item in targets)
                     {
-                        AnalyzeFile(targets[index], index + 1, targets.Count, outputDirectory, analyzer,
-                            repository, summary, onLog);
+                        index++;
+                        AnalyzeFile(item, index, total, outputDirectory, analyzer, repository, summary,
+                            onLog, PdfCategory.Assembly);
+                    }
+
+                    // 基本図：備考 的参照先（斜线分隔）按斜线拆条
+                    foreach (PdfClassification item in basicTargets)
+                    {
+                        index++;
+                        AnalyzeFile(item, index, total, outputDirectory, analyzer, repository, summary,
+                            onLog, PdfCategory.Basic);
+                    }
+
+                    // 要領図：读该要領図 自己的 02_要領図_部品機能情報.csv（登录到要領図 的図番下）
+                    foreach (PdfClassification item in instructionTargets)
+                    {
+                        index++;
+                        AnalyzeFile(item, index, total, outputDirectory, analyzer, repository, summary,
+                            onLog, PdfCategory.Instruction);
                     }
                 }
 
@@ -572,22 +642,82 @@ namespace MSIFAITOOLS.Services
             return false;
         }
 
-        /// <summary>处理单个 PDF：定位 01_アッセンブリ図_部品機能情報.csv → 解析 → 入库。</summary>
+        /// <summary>
+        /// 处理单个 PDF：定位部品表 → 解析 → 入库。
+        /// <list type="bullet">
+        ///   <item>アッセンブリ図：CadPartSplitter 的规范清单 <c>01_アッセンブリ図_部品機能情報.csv</c>；</item>
+        ///   <item>基本図：CadPartSplitter 的 <c>tables\table_NN.csv</c> —— 图面上每张「有线表格」逐张落盘，
+        ///     表头同时含「番号」「部品名」的那张就是部品表（见 <see cref="CmdPartAnalyzer.LocateTableSources"/>）；
+        ///     没有 tables 目录（老分解结果 / <c>--no-tables</c>）时退回规范清单
+        ///     <c>01_基本図_部品機能情報.csv</c> / <c>01_アッセンブリ図_部品機能情報.csv</c>。</item>
+        ///   <item>要領図：该要領図 自己的 <c>02_要領図_部品機能情報.csv</c>
+        ///     （见 <see cref="CmdInstructionPartCollector.LocateYoryoPartSources"/>）——
+        ///     直接登录到要領図 的図番下，打开要領図 的【部品信息】时就能看到自己的明细。</item>
+        /// </list>
+        /// <para>
+        /// <paramref name="category"/> = 基本図 时，部品表「備考」列是<b>参照先</b>：
+        /// 部材名算好之后按斜线拆条（<see cref="CmdPartAnalyzer.SplitReferenceTagRows"/>），
+        /// 每条「参照元」= 一个参照先（省略的前缀补全）。
+        /// </para>
+        /// </summary>
+        /// <param name="category">
+        /// 图纸分类：アッセンブリ図 / 基本図 / 要領図。基本図 时「備考」列按参照先拆条；
+        /// 要領図 时读该要領図 自己的 <c>02_要領図_部品機能情報.csv</c>，登录到要領図 的図番下。
+        /// </param>
         private static void AnalyzeFile(PdfClassification item, int index, int total, string outputDirectory,
             CmdPartAnalyzer analyzer, PartBasicInfoRepository repository, PartAnalysisSummary summary,
-            Action<LogKind, string> onLog)
+            Action<LogKind, string> onLog, PdfCategory category)
         {
             string stem = Path.GetFileNameWithoutExtension(item.FilePath);
+            bool isBasic = category == PdfCategory.Basic;
+            bool isInstruction = category == PdfCategory.Instruction;
+            string sourceKind = isBasic
+                ? PartSourceKind.CmdBasic
+                : (isInstruction ? PartSourceKind.CmdYoryo : PartSourceKind.CmdAssembly);
+            string sourceTag = isBasic
+                ? PartSourceTag.CmdBasic
+                : (isInstruction ? PartSourceTag.CmdYoryo : PartSourceTag.CmdAssembly);
+            string fileName = isBasic
+                ? CmdPartAnalyzer.BasicStep1FileName
+                : (isInstruction
+                    ? CmdInstructionPartCollector.YoryoPartFileName
+                    : CmdPartAnalyzer.LtStep1FileName);
+            string fallbackFileName = isBasic
+                ? CmdPartAnalyzer.LtStep1FileName
+                : (isInstruction
+                    ? CmdInstructionPartCollector.LegacyYoryoPartFileName
+                    : CmdPartAnalyzer.LegacyLtStep1FileName);
 
-            PartAnalysisService.ReportLog(onLog, LogKind.Info,
-                string.Format("[{0}/{1}] CMD 分析：{2}", index, total, item.FileName));
+            PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format("[{0}/{1}] CMD 分析：{2}（{3}）",
+                index, total, item.FileName, PdfCategoryNames.GetName(category)));
 
             string pdfOutputDirectory = PdfSplitService.GetPdfOutputDirectory(outputDirectory, stem);
-            List<CmdPartSource> sources = CmdPartAnalyzer.LocateSources(outputDirectory, stem);
+
+            // 基本図：部品表在 CadPartSplitter 的 tables\table_NN.csv 里 —— CadPartSplitter 只为
+            // アッセンブリ図 合成 01_アッセンブリ図_部品機能情報.csv，基本図 没有对应的规范清单，
+            // 但图面上每张「有线表格」都逐张落盘了（表头含 番号 + 部品名 的那张就是部品表）。
+            // 老分解结果没有 tables 目录时退回规范清单（01_基本図_…csv / 01_アッセンブリ図_…csv）。
+            // 要領図：读该要領図 自己的 02_要領図_部品機能情報.csv（CadPartSplitter 生成；
+            // 目录名常带「要領図」，按図番前缀定位，见 CmdInstructionPartCollector.LocateYoryoPartSources）。
+            List<CmdPartSource> sources = isBasic
+                ? CmdPartAnalyzer.LocateTableSources(outputDirectory, stem)
+                : (isInstruction
+                    ? CmdInstructionPartCollector.LocateYoryoPartSources(outputDirectory, stem)
+                    : CmdPartAnalyzer.LocateSources(outputDirectory, stem, fileName, fallbackFileName));
+
+            if (sources.Count == 0 && isBasic)
+            {
+                sources = CmdPartAnalyzer.LocateSources(outputDirectory, stem, fileName, fallbackFileName);
+            }
 
             if (sources.Count == 0)
             {
-                string expected = Path.Combine(pdfOutputDirectory, CmdPartAnalyzer.LtStep1FileName);
+                string expected = isBasic
+                    ? Path.Combine(pdfOutputDirectory, CmdPartAnalyzer.TablesFolderName, "table_*.csv")
+                    : (isInstruction
+                        ? Path.Combine(pdfOutputDirectory, fileName) +
+                          "（也查找输出目录下以「" + stem + "」开头的文件夹）"
+                        : Path.Combine(pdfOutputDirectory, fileName));
 
                 summary.MissingTableFileCount++;
                 summary.Files.Add(new PartAnalysisFileResult(item.FilePath, stem,
@@ -601,11 +731,35 @@ namespace MSIFAITOOLS.Services
                 return;
             }
 
-            string xyPath = Path.Combine(pdfOutputDirectory, PdfSplitService.XyFileName);
+            bool fromTableCsv = sources[0].ScanHeader;
+
+            if (fromTableCsv)
+            {
+                PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
+                    "  部品表来源：{0} 下 {1} 张表格 CSV（只收表头含「番号 + 部品名」的表）",
+                    CmdPartAnalyzer.TablesFolderName, sources.Count));
+            }
+
+            else if (isInstruction)
+            {
+                PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
+                    "  部品表来源：{0}（{1} 个文件；按表头列名映射）",
+                    CmdInstructionPartCollector.YoryoPartFileName, sources.Count));
+            }
+
+            // xy.txt 也按図番前缀找：CadPartSplitter 的目录名可能带「要領図」等分类名
+            string xyPath = CmdInstructionPartCollector.LocateOutputFile(outputDirectory, stem,
+                PdfSplitService.XyFileName);
+
+            if (string.IsNullOrEmpty(xyPath))
+            {
+                xyPath = Path.Combine(pdfOutputDirectory, PdfSplitService.XyFileName);
+            }
 
             try
             {
-                CmdPartAnalysisResult result = analyzer.Analyze(item.FilePath, sources, xyPath);
+                CmdPartAnalysisResult result = analyzer.Analyze(item.FilePath, sources, xyPath,
+                    sourceKind, sourceTag);
 
                 foreach (string note in result.Notes)
                 {
@@ -614,40 +768,70 @@ namespace MSIFAITOOLS.Services
 
                 if (result.Parts.Count == 0)
                 {
+                    string sourceLabel = fromTableCsv
+                        ? CmdPartAnalyzer.TablesFolderName + "\\table_*.csv"
+                        : fileName;
+
                     summary.NoDataFileCount++;
                     summary.Files.Add(new PartAnalysisFileResult(item.FilePath, result.DrawingNo,
-                        PartAnalysisFileStatus.NoPartData, 0, 0, "未从 01_アッセンブリ図_部品機能情報.csv 读到部品明细"));
+                        PartAnalysisFileStatus.NoPartData, 0, 0,
+                        "未从 " + sourceLabel + " 读到部品明细"));
 
-                    PartAnalysisService.ReportLog(onLog, LogKind.Warning,
-                        "  未读到部品明细（表头可能不含「部品名 / 部品コード」列）");
+                    PartAnalysisService.ReportLog(onLog, LogKind.Warning, fromTableCsv
+                        ? "  未读到部品明细（tables 里没有表头含「番号 + 部品名」的表）"
+                        : "  未读到部品明细（表头可能不含「部品名 / 部品コード」列）");
 
                     return;
                 }
 
                 // 部材名：用「番号」在 parts_info.json 的 callouts 里找圈号，取该圈号所在零件图的
                 // texts（去掉数字、去掉「XX部」）用 | 连接（例：番号 4 → 縦枠）；
-                // 取得的同时按 connJP1 / T_M_MergeName 置换一次（例：鴨居 → 上枠）
-                int memberNamed = ApplyMemberNames(outputDirectory, stem, result.Parts, onLog);
+                // 取得的同时按 connJP1 / T_M_MergeName 置换一次（例：鴨居 → 上枠）。
+                // 要領図 的 02 CSV 没有「番号」列（CmdPartAnalyzer 只能按出现顺序补号），
+                // 用补出来的号去查 parts_info.json 会命中错误的圈号 → 要領図 不做这一步，
+                // 部材名留空（写库时统一填「その他」）。
+                int memberNamed = isInstruction
+                    ? 0
+                    : ApplyMemberNames(outputDirectory, stem, result.Parts, onLog);
+
+                // 基本図：備考 的参照先（斜线分隔）→ 1 行拆多条
+                // （部材名已经按原番号填好，拆出来的行直接复制原行的部材名 / 校验状态）
+                List<PartBasicInfo> rows = new List<PartBasicInfo>(result.Parts);
+                int splitGroups = 0;
+                int splitRows = 0;
+
+                if (isBasic)
+                {
+                    rows = CmdPartAnalyzer.SplitReferenceTagRows(rows, out splitGroups, out splitRows);
+                }
 
                 // 図番（PDF 文件名）第 5 位是 Z = 特注品：读到的行一律记「特注品」（已有值的行不覆盖）
-                ReportSpecialProducts(CmdSpecialProductRule.MarkSpecialProducts(result.Parts, stem), stem, onLog);
+                ReportSpecialProducts(CmdSpecialProductRule.MarkSpecialProducts(rows, stem), stem, onLog);
 
                 // 特注不是 1 / 特注品 的行：数量 一律清空（切断寸法 有值的保留；写库前统一套用）
-                ReportClearedQuantity(ClearQuantityForNonSpecial(result.Parts), onLog);
+                ReportClearedQuantity(ClearQuantityForNonSpecial(rows), onLog);
 
-                int saved = repository.Save(result.DrawingNo, result.Parts);
+                int saved = repository.Save(result.DrawingNo, rows);
 
                 summary.SavedFileCount++;
                 summary.SavedRowCount += saved;
-                summary.VerifiedPassedCount += PartAnalysisService.CountStatus(result.Parts,
+                summary.VerifiedPassedCount += PartAnalysisService.CountStatus(rows,
                     PartVerifyStatus.Passed);
-                summary.VerifiedFailedCount += PartAnalysisService.CountStatus(result.Parts,
+                summary.VerifiedFailedCount += PartAnalysisService.CountStatus(rows,
                     PartVerifyStatus.Failed);
                 summary.Files.Add(new PartAnalysisFileResult(item.FilePath, result.DrawingNo,
-                    PartAnalysisFileStatus.Saved, result.Parts.Count, saved, string.Empty));
+                    PartAnalysisFileStatus.Saved, rows.Count, saved, string.Empty));
 
                 PartAnalysisService.ReportLog(onLog, LogKind.Success,
                     string.Format("  登录成功：{0} 条（図番 {1}）", saved, result.DrawingNo));
+
+                if (splitGroups > 0)
+                {
+                    PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
+                        "  {0} 参照先拆条：{1} 条部品按「{2}」拆成多条（新增 {3} 行）",
+                        PdfCategoryNames.Basic, splitGroups, CmdPartAnalyzer.RemarkReferenceSplitPrefix,
+                        splitRows));
+                }
 
                 if (memberNamed > 0)
                 {
@@ -656,7 +840,7 @@ namespace MSIFAITOOLS.Services
                         memberNamed, PartsInfoIndex.FileName));
                 }
 
-                PartAnalysisService.LogSampleRows(onLog, result.Parts);
+                PartAnalysisService.LogSampleRows(onLog, rows);
             }
             catch (Exception ex)
             {
@@ -768,7 +952,9 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>
         /// 读取该页目录的 <c>parts_info.json</c>（第 1 页 <c>&lt;根&gt;\&lt;図番&gt;</c>，
-        /// 第 2 页起 <c>&lt;根&gt;\&lt;図番&gt;_P2</c>）；同一页只读一次，读不到时缓存 null。
+        /// 第 2 页起 <c>&lt;根&gt;\&lt;図番&gt;_P2</c>；目录名可能带「要領図」等分类名，
+        /// 按 <see cref="CmdInstructionPartCollector.LocatePageOutputFile"/> 找）；
+        /// 同一页只读一次，读不到时缓存 null。
         /// </summary>
         private static PartsInfoIndex LoadMemberNameIndex(string outputDirectory, string drawingNo, int page,
             Dictionary<int, PartsInfoIndex> cache)
@@ -781,10 +967,16 @@ namespace MSIFAITOOLS.Services
             }
 
             int pageNumber = page <= 1 ? 1 : page;
-            string folder = pageNumber == 1
-                ? drawingNo
-                : drawingNo + "_P" + pageNumber.ToString(CultureInfo.InvariantCulture);
-            string path = Path.Combine(outputDirectory ?? string.Empty, folder, PartsInfoIndex.FileName);
+            string path = CmdInstructionPartCollector.LocatePageOutputFile(outputDirectory, drawingNo,
+                pageNumber, PartsInfoIndex.FileName);
+
+            if (string.IsNullOrEmpty(path))
+            {
+                cache[page] = null;
+
+                return null;
+            }
+
             PartsInfoIndex index = PartsInfoIndex.Load(path);
 
             if (index != null && !string.IsNullOrEmpty(index.LoadError))
@@ -2241,14 +2433,14 @@ namespace MSIFAITOOLS.Services
             }
 
             return string.Format(
-                "対象 {0} 个：登录成功 {1}，无部品数据 {2}，缺少 {3} {4}，失败 {5}；共登录 {6} 行（坐标一致 {7} / 不符 {8}）；" +
-                "要領図部品 {9} 行（02 文件 {10} 个 / 缺 {11}）；" +
-                "特注品.json 部品 {12} 行（明细 {13} 条 / {14} 个図番）；" +
-                "按圈号分割 {15} 行（{16} 个部品 / {17} 个図番）；" +
-                "部品コード 正規化 {18} 行（色 {19} / 连续符号 {20} / 跳过 {21}）；" +
-                "使い分け {22} 行（{23} 组 / {24} 个図番 / 未命中 {25} 组）",
+                "対象 {0} 个：登录成功 {1}，无部品数据 {2}，缺少数据文件 {3}，失败 {4}；共登录 {5} 行（坐标一致 {6} / 不符 {7}）；" +
+                "要領図部品 {8} 行（02 文件 {9} 个 / 缺 {10}）；" +
+                "特注品.json 部品 {11} 行（明细 {12} 条 / {13} 个図番）；" +
+                "按圈号分割 {14} 行（{15} 个部品 / {16} 个図番）；" +
+                "部品コード 正規化 {17} 行（色 {18} / 连续符号 {19} / 跳过 {20}）；" +
+                "使い分け {21} 行（{22} 组 / {23} 个図番 / 未命中 {24} 组）",
                 summary.TargetCount, summary.SavedFileCount, summary.NoDataFileCount,
-                CmdPartAnalyzer.LtStep1FileName, summary.MissingTableFileCount, summary.FailedFileCount,
+                summary.MissingTableFileCount, summary.FailedFileCount,
                 summary.SavedRowCount, summary.VerifiedPassedCount, summary.VerifiedFailedCount,
                 summary.InstructionRowCount, summary.InstructionFileCount, summary.InstructionMissingFileCount,
                 summary.TzRowCount, summary.TzEntryCount, summary.TzDrawingCount,

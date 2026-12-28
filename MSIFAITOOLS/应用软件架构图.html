@@ -132,7 +132,7 @@ code{background:#f1f5fb;border:1px solid #e3eaf4;border-radius:3px;padding:0 3px
     <div class="row" style="--c:#10b981">
       <div class="lab"><b>⑤ 数据访问</b><small>Repository / Catalog / 模型</small></div>
       <div class="mods">
-        <span class="m"><code>PartBasicInfo</code> 唯一 DTO，与 SQLite 表列一一对应</span>
+        <span class="m"><code>PartBasicInfo</code> 唯一 DTO，与 SQLite 表列一一对应（<code>RawRemark</code> 为分析过程临时字段，不入库）</span>
         <span class="m"><code>PartBasicInfoRepository</code> 工作库 <code>AiAppData\MSIF_Parts.db</code>：建表迁移・按図番整批替换・只改数量</span>
         <span class="m"><code>MemberPartRepository</code> + <code>MemberPartCatalog(Loader)</code> 本机部材部品 + 内存索引</span>
         <span class="m"><code>LocalBuhinBuzaiMappingRepository</code> 本机 mapping 缓存（断网可用）</span>
@@ -148,7 +148,7 @@ code{background:#f1f5fb;border:1px solid #e3eaf4;border-radius:3px;padding:0 3px
       <div class="mods">
         <span class="m"><i>PDF</i><code>PdfTextExtractor</code>・<code>PdfLayoutAnalyzer</code>・<code>PdfiumRuntime</code>・<code>PdfTextSelection</code></span>
         <span class="m"><i>Excel</i><code>XlsxSheetReader</code>・<code>XlsxSheetWriter</code>・<code>ExcelSheetDumper</code>・<code>ExcelFileCatalog</code>・<code>ExcelLauncher</code></span>
-        <span class="m"><i>AI</i><code>AiApiOptions</code>・<code>AiSettingsStore</code>・<code>ChatCompletionClient</code>・<code>ClaudeCodeCliClient</code>・<code>AiPromptStore</code>・<code>AiPartResponseParser</code>・<code>AiTokenUsage</code></span>
+        <span class="m"><i>AI</i><code>AiApiOptions</code>・<code>AiSettingsStore</code>・<code>ChatCompletionClient</code>・<code>ClaudeCodeCliClient</code>・<code>AiPromptStore</code>・<code>AiPartResponseParser</code>・<code>AiTokenUsage</code>・<code>AiChatFolderContextBuilder</code>（当前文件夹 + <code>AiAppData</code> 解析结果）</span>
         <span class="m"><i>横切</i><code>UiText</code> / <code>UiText.Japanese</code> / <code>UiLocalization</code> 双语（中文原文即翻译键）</span>
       </div>
     </div>

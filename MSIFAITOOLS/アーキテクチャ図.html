@@ -484,7 +484,7 @@ mark{background:#fff3a8;color:inherit;padding:0 2px;border-radius:3px}
             <div class="n"><b>S0M CmdTzJsonMaintainer</b><span>维护 <code>classify\特注品.json</code>（AI 判定是否追加）</span></div>
             <div class="n"><b>S0C CmdSpecialProductCsvExporter</b><span>生成 <code>AiAppData\&lt;文件名&gt;\特注品.csv</code></span></div>
             <div class="n"><b>S0C CmdSpecialProductRule / AiAdvisor</b><span>特注品行判定；AI 补足 Excel 读不到的行 / 字段（2 次调用）</span></div>
-            <div class="n"><b>S1 CmdPartAnalyzer</b><span>装配图部品入库 + <code>PartCoordinateVerifier</code> / <code>XyCoordinateIndex</code> 坐标校验</span></div>
+            <div class="n"><b>S1 CmdPartAnalyzer</b><span>装配图部品入库（基本図 读 <code>tables\table_NN.csv</code>）+ <code>PartCoordinateVerifier</code> / <code>XyCoordinateIndex</code> 坐标校验</span></div>
             <div class="n"><b>S2 CmdCalloutPartSplitter</b><span>按 <code>parts_info.json</code> 的圈号 / 文字把 1 行拆多条（左右 / 上下）</span></div>
             <div class="n"><b>S3 CmdInstructionPartCollector</b><span>要領図部品挂到装配图名下</span></div>
             <div class="n"><b>S4 CmdTzPartCollector / CmdKindMatcher</b><span>特注品明细按「品種」挂到装配图名下</span></div>
@@ -641,8 +641,8 @@ mark{background:#fff3a8;color:inherit;padding:0 2px;border-radius:3px}
         <div class="step-top"><span class="code">S1</span><span class="nm">装配图部品入库</span></div>
         <dl>
           <dt>实现</dt><dd><code>CmdPartAnalyzer</code> + <code>PartCoordinateVerifier</code> + <code>XyCoordinateIndex</code></dd>
-          <dt>输入</dt><dd><code>01_アッセンブリ図_部品機能情報.csv</code>、<code>xy.txt</code></dd>
-          <dt>输出</dt><dd>新建行 + 坐标校验结果 → 部品基本信息表</dd>
+          <dt>输入</dt><dd>アッセンブリ図：<code>01_アッセンブリ図_部品機能情報.csv</code>；基本図：<code>tables\table_NN.csv</code>（表头含「番号 + 部品名」的那张）；两者都另读 <code>xy.txt</code></dd>
+          <dt>输出</dt><dd>新建行 + 坐标校验结果 → 部品基本信息表（基本図 的 <code>備考</code> 参照先按斜线拆条，单段也写「参照元」）</dd>
         </dl>
       </div>
       <div class="step s2">
@@ -901,7 +901,7 @@ mark{background:#fff3a8;color:inherit;padding:0 2px;border-radius:3px}
               <tr><td><code>CmdSpecialProductCsvExporter</code></td><td>读特注品 xlsx 的部品表 → 生成 <code>特注品.csv</code></td><td><code>S0C</code></td></tr>
               <tr><td><code>CmdSpecialProductRule</code></td><td>哪些行 / 哪些列算「特注品」的判定</td><td><code>S0C</code> / <code>S4</code></td></tr>
               <tr><td><code>CmdSpecialProductAiAdvisor</code> + <code>SpecialProductPromptStore</code></td><td>特注品 CSV 的 <b>AI 补足</b>：读该図番 <code>plu_table.txt</code>，只补 Excel 读不到的行 / 字段 / 特注寸法（正常 2 次调用）</td><td><code>S0C</code></td></tr>
-              <tr><td><code>CmdPartAnalyzer</code></td><td>解析 <code>01_アッセンブリ図_部品機能情報.csv</code> → 部品基本信息行</td><td><code>S1</code></td></tr>
+              <tr><td><code>CmdPartAnalyzer</code></td><td>解析 <code>01_アッセンブリ図_部品機能情報.csv</code>（アッセンブリ図）/ <code>tables\table_NN.csv</code>（基本図，表头含「番号 + 部品名」的那张）→ 部品基本信息行</td><td><code>S1</code></td></tr>
               <tr><td><code>PartCoordinateVerifier</code> + <code>XyCoordinateIndex</code></td><td>用 <code>xy.txt</code> 校验「这一行是不是真的画在图上那个位置」；<code>VerifyStatus</code> 的来源</td><td><code>S1</code></td></tr>
               <tr><td><code>CmdCalloutPartSplitter</code></td><td>同一番号落在多张零件图且文字互为包含 → 按左右 / 上下把方括号内容加进部品名，1 行拆多条</td><td><code>S2</code></td></tr>
               <tr><td><code>PartsInfoIndex</code></td><td>读 <code>parts_info.json</code>（<code>callouts</code> / <code>texts</code> / <code>index</code>），按页目录定位</td><td><code>S2</code> / 画面</td></tr>
@@ -1092,7 +1092,8 @@ mark{background:#fff3a8;color:inherit;padding:0 2px;border-radius:3px}
           <tr><td>特注品 / 特注寸法</td><td>客户特注件 / 特注尺寸</td><td>文件名第 5 位是 <code>Z</code> 的 xlsx</td></tr>
           <tr><td>アッセンブリ図</td><td>装配图</td><td>CMD 分析第 2〜6 步只处理这一类</td></tr>
           <tr><td>要領図</td><td>要领图（安装示意）</td><td><code>S3</code> 把它的部品挂到装配图名下</td></tr>
-          <tr><td>基本図 / 加工図</td><td>基本图 / 加工图</td><td>只参与分类，不做部品入库</td></tr>
+          <tr><td>基本図</td><td>基本图</td><td><code>S1</code> 也处理：读 <code>tables\table_NN.csv</code> 的部品表，<code>備考</code> 的参照先按斜线拆条（单段也写「参照元」）</td></tr>
+          <tr><td>加工図</td><td>加工图</td><td>只参与分类，不做部品入库</td></tr>
           <tr><td>圈号（callout）</td><td>圈号</td><td>图上带圈数字标注，<code>S2</code> 按它判位置拆条</td></tr>
           <tr><td>品種</td><td>品种 / 型号类别</td><td><code>S4</code> 用它把特注品挂到对应装配图</td></tr>
           <tr><td>正規化</td><td>规范化</td><td>部品コード 的颜色 / 符号统一写法（<code>S5</code>）</td></tr>

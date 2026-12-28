@@ -14,7 +14,9 @@ namespace MSIFAITOOLS
     /// 悬浮 AI 机器人 → 右键「打开 AI 对话面板」后显示的对话框画面。
     /// <para>
     /// <b>对话对象 = 主画面当前选择的文件夹</b>（见 <see cref="Form1.SelectedFolderPath"/>）：
-    /// 每次发送问题时重新读取该文件夹第一层的文件清单，并摘录文本 / PDF / Excel 的开头内容，
+    /// 每次发送问题时重新读取该文件夹第一层的文件清单，并摘录文本 / PDF / Excel 的开头内容；
+    /// 文件夹里有 <c>AiAppData</c> 时，还会递归读取其中已经解析好的 PDF / Excel 结果
+    /// （plu_table.txt、tables\table_NN.csv、parts_info.json、xy.txt 等），优先使用这些结果。
     /// 拼进系统提示词后交给 <see cref="ChatCompletionClient"/>（接口 / Cloudflare / 本地 Claude Code CLI 均可）。
     /// </para>
     /// <para>
@@ -130,7 +132,7 @@ namespace MSIFAITOOLS
                 UiLocalization.SetToolTip(
                     _toolTip,
                     _lblFolder,
-                    "对话对象：主画面当前选择的文件夹（只读取第一层文件，文本 / PDF / Excel 摘录开头内容）");
+                    "对话对象：主画面当前选择的文件夹（含 AiAppData 时自动读取其中已解析的 PDF / Excel 结果）");
                 UiLocalization.SetToolTip(_toolTip, _btnRefresh, "重新读取主画面当前选择的文件夹");
                 UiLocalization.SetToolTip(_toolTip, _btnClear, "清空当前对话记录");
                 UiLocalization.SetToolTip(_toolTip, _btnSettings, "打开 AI 设置");
@@ -936,7 +938,7 @@ namespace MSIFAITOOLS
             {
                 AiChatFolderContext context = await Task.Run(delegate
                 {
-                    return AiChatFolderContextBuilder.Build(folderPath);
+                    return AiChatFolderContextBuilder.Build(folderPath, question);
                 });
 
                 if (IsDisposed)
@@ -966,10 +968,16 @@ namespace MSIFAITOOLS
                 List<ChatCompletionMessage> messages = new List<ChatCompletionMessage>(_history);
                 ChatCompletionClient client = new ChatCompletionClient(options);
 
-                SetStatus(
-                    UiText.P("正在请求 AI（" + options.ProviderDisplayName + "）…",
-                        "AI（" + options.ProviderDisplayName + "）に問い合わせ中…"),
-                    false);
+                string requestStatus = context.HasAiAppData
+                    ? UiText.P(
+                        "已读取 AiAppData（" + context.AiAppDataFileCount + " 个文件），正在请求 AI（" +
+                            options.ProviderDisplayName + "）…",
+                        "AiAppData（" + context.AiAppDataFileCount + " ファイル）を読み込みました。AI（" +
+                            options.ProviderDisplayName + "）に問い合わせ中…")
+                    : UiText.P("正在请求 AI（" + options.ProviderDisplayName + "）…",
+                        "AI（" + options.ProviderDisplayName + "）に問い合わせ中…");
+
+                SetStatus(requestStatus, false);
                 SetThinkingText(UiText.P("AI 正在思考", "AI が考えています"));
 
                 string answer = await Task.Run(delegate
@@ -1039,6 +1047,9 @@ namespace MSIFAITOOLS
             builder.AppendLine("2. 用与用户提问相同的语言回答（用户用中文提问就用中文，用日语提问就用日语）。");
             builder.AppendLine("3. 回答尽量简洁、条理清晰；提到文件时请原样写出文件名。");
             builder.AppendLine("4. 你只能阅读下面提供的内容，不能修改文件，也不能执行程序。");
+            builder.AppendLine("5. 当前文件夹里有 AiAppData 时，里面的文件是【开始分解】/ CMD 分析已经生成好的 PDF / Excel 解析结果（plu_table.txt、tables\\table_NN.csv、parts_info.json、xy.txt、*.csv 等）。回答图纸、部品表、坐标、分类问题时优先使用这些结果，不要回答“需要重新分解”。");
+            builder.AppendLine("6. AiAppData 的目录和内容摘录有上限；如果用户问的図番或文件在目录里有、但内容被截断，请明确说明并让用户写出図番 / 文件名再问一次。");
+            builder.AppendLine("7. AiAppData 里的 MSIF_Parts.db 等数据库只列文件名，不展开内容；需要查看部品信息时请让用户打开【部品信息】画面。");
             builder.AppendLine();
             builder.AppendLine("──── 当前文件夹内容快照（每次发送问题时重新读取）────");
             builder.AppendLine(context == null ? "（没有可用的文件夹内容）" : context.ContentText);
