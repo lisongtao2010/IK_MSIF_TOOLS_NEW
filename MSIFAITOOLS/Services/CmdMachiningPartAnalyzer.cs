@@ -450,6 +450,13 @@ namespace MSIFAITOOLS.Services
 
                     string partCode = string.Empty;
 
+                    // 一行里可能有多个「像部品コード」的格子（例 材質写成 PB12 这种字母+数字）：
+                    // 优先取带连字符的（MD-07676 这种部品図番 的写法），都没有连字符时取<b>最后一个</b>
+                    // （部品図番 排在部品名 / 材質・規格 之后，靠后的那个才是图番）
+                    string firstCandidate = string.Empty;
+                    string lastCandidate = string.Empty;
+                    string hyphenCandidate = string.Empty;
+
                     for (int c = 0; c < row.Length; c++)
                     {
                         if (c == partNameCell || !IsPartCodeLike(row[c]))
@@ -457,9 +464,29 @@ namespace MSIFAITOOLS.Services
                             continue;
                         }
 
-                        partCode = (row[c] ?? string.Empty).Trim();
+                        string candidate = (row[c] ?? string.Empty).Trim();
 
-                        break;
+                        if (firstCandidate.Length == 0)
+                        {
+                            firstCandidate = candidate;
+                        }
+
+                        lastCandidate = candidate;
+
+                        if (hyphenCandidate.Length == 0 &&
+                            candidate.IndexOf('-') >= 0)
+                        {
+                            hyphenCandidate = candidate;
+                        }
+                    }
+
+                    partCode = hyphenCandidate.Length > 0 ? hyphenCandidate : lastCandidate;
+
+                    if (firstCandidate.Length > 0 && firstCandidate != partCode)
+                    {
+                        notes.Add(string.Format(
+                            "第 {0} 页：一行里有多个像部品コード 的格子（{1}），取「{2}」（优先带连字符 / 靠后的那个）",
+                            page, firstCandidate + " / " + lastCandidate, partCode));
                     }
 
                     // 没有部品コード 的行不当部品表（避免把备注 / 変更履歴 里提到的部品名 捡进来）
