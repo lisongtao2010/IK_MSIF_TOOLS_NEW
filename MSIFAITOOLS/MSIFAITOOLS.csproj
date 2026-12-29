@@ -231,6 +231,9 @@
     <Compile Include="Services\PartAnalysisService.cs" />
     <Compile Include="Services\PartCoordinateVerifier.cs" />
     <Compile Include="Services\CmdPartAnalyzer.cs" />
+    <!-- 基本図「タイプ名員数表」（tables\table_NN.csv）：部品表「員数」= A〜E 的类型代号，
+         实际件数按タイプ名 查这张表；左右拆条只在件数 = 2 的框部品上生效 -->
+    <Compile Include="Services\BasicTypeQuantityTable.cs" />
     <Compile Include="Services\CmdPartAnalysisService.cs" />
     <Compile Include="Services\CmdMachiningPartAnalyzer.cs" />
     <Compile Include="Services\CmdInstructionPartCollector.cs" />

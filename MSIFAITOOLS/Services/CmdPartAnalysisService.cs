@@ -42,6 +42,10 @@ namespace MSIFAITOOLS.Services
     ///         要領図 读该要領図 自己的 <c>02_要領図_部品機能情報.csv</c>（登录到要領図 的図番下）。
     ///         基本図 的部品表「備考」列是<b>参照先</b>
     ///         （斜线分隔时按斜线拆条、前缀补全，见 <see cref="CmdPartAnalyzer.SplitReferenceTagRows"/>）；
+    ///         部材名 按「部品名 → 部材部品マスタ」取；<b>框</b>部品（<c>縦枠</c> / <c>縦枠_TN</c>）的「員数」经
+    ///         <see cref="BasicTypeQuantityTable"/>（タイプ名員数表）换成实际件数，<b>只有 2 件才</b>拆成
+    ///         <c>右縦枠</c> / <c>左縦枠</c> 两行（1 件の <c>上枠</c> / <c>薄下枠</c> と五金件は 1 行のまま；
+    ///         见 <see cref="CmdPartAnalyzer.SplitLeftRightMemberRows"/>）；
     ///         加工図 读 <c>tables\table_NN.csv</c> 的「見込み表」+「不带标题的部品表」→ 反序配对
     ///         （见 <see cref="CmdMachiningPartAnalyzer"/>）；</item>
     ///   <item><b>第 2 步 圈号拆分</b>（旧称「阶段 A2」；<see cref="CmdCalloutPartSplitter"/>）；</item>
@@ -344,12 +348,32 @@ namespace MSIFAITOOLS.Services
                             onLog, PdfCategory.Assembly);
                     }
 
-                    // 基本図：備考 的参照先（斜线分隔）按斜线拆条
+                    // 基本図 的部材名：部品名 → 部材部品マスタ（左右通用の総称在后面的左右拆条里再拆）
+                    MemberPartCatalog memberPartCatalog = null;
+
+                    if (basicTargets.Count > 0)
+                    {
+                        List<string> catalogNotes = new List<string>();
+                        memberPartCatalog = MemberPartCatalogLoader.LoadFor(outputDirectory, catalogNotes);
+
+                        foreach (string note in catalogNotes)
+                        {
+                            PartAnalysisService.ReportLog(onLog, LogKind.Info, "  " + note);
+                        }
+
+                        if (memberPartCatalog.IsEmpty)
+                        {
+                            PartAnalysisService.ReportLog(onLog, LogKind.Warning,
+                                "  部材部品マスタ 为空：基本図 的部材名留空（写库时填「その他」），左右拆条跳过");
+                        }
+                    }
+
+                    // 基本図：備考 的参照先（斜线分隔）按斜线拆条；部品名 是左右通用の総称时再按左右拆条
                     foreach (PdfClassification item in basicTargets)
                     {
                         index++;
                         AnalyzeFile(item, index, total, outputDirectory, analyzer, repository, summary,
-                            onLog, PdfCategory.Basic);
+                            onLog, PdfCategory.Basic, memberPartCatalog);
                     }
 
                     // 加工図：見込み表 + 不带标题的部品表 → 反序配对（CmdMachiningPartAnalyzer）
@@ -677,18 +701,27 @@ namespace MSIFAITOOLS.Services
         /// <para>
         /// <paramref name="category"/> = 基本図 时，部品表「備考」列是<b>参照先</b>：
         /// 部材名算好之后按斜线拆条（<see cref="CmdPartAnalyzer.SplitReferenceTagRows"/>），
-        /// 每条「参照元」= 一个参照先（省略的前缀补全）。
+        /// 每条「参照元」= 一个参照先（省略的前缀补全）；再把「図紙上画了 2 件」の<b>框</b>部品
+        /// （<c>縦枠</c> / <c>縦枠_TN</c> …）拆成 <c>右…</c> / <c>左…</c> 两行
+        /// （件数由 <see cref="BasicTypeQuantityTable"/> 按タイプ名員数表 换算；
+        /// 1 件の <c>上枠</c> / <c>薄下枠</c> と五金件は拆らない —
+        /// <see cref="CmdPartAnalyzer.SplitLeftRightMemberRows"/>）。
         /// </para>
         /// </summary>
         /// <param name="category">
-        /// 图纸分类：アッセンブリ図 / 基本図 / 加工図 / 要領図。基本図 时「備考」列按参照先拆条；
+        /// 图纸分类：アッセンブリ図 / 基本図 / 加工図 / 要領図。
+        /// 基本図 时「備考」列按参照先拆条、部品名 按部材部品マスタ 填部材名并按左右拆条；
         /// 加工図 时读 <c>tables\table_NN.csv</c> 的見込み表 + 不带标题的部品表（反序配对，见
         /// <see cref="CmdMachiningPartAnalyzer"/>）；
         /// 要領図 时读该要領図 自己的 <c>02_要領図_部品機能情報.csv</c>，登录到要領図 的図番下。
         /// </param>
+        /// <param name="memberPartCatalog">
+        /// 基本図 用的部材部品マスタ（<see cref="MemberPartCatalogLoader.LoadFor"/> 的结果）；
+        /// 其它分类 / 读不到マスタ 时为 <c>null</c>。
+        /// </param>
         private static void AnalyzeFile(PdfClassification item, int index, int total, string outputDirectory,
             CmdPartAnalyzer analyzer, PartBasicInfoRepository repository, PartAnalysisSummary summary,
-            Action<LogKind, string> onLog, PdfCategory category)
+            Action<LogKind, string> onLog, PdfCategory category, MemberPartCatalog memberPartCatalog = null)
         {
             string stem = Path.GetFileNameWithoutExtension(item.FilePath);
             bool isBasic = category == PdfCategory.Basic;
@@ -821,26 +854,65 @@ namespace MSIFAITOOLS.Services
                     return;
                 }
 
-                // 部材名：用「番号」在 parts_info.json 的 callouts 里找圈号，取该圈号所在零件图的
-                // texts（去掉数字、去掉「XX部」）用 | 连接（例：番号 4 → 縦枠）；
-                // 取得的同时按 connJP1 / T_M_MergeName 置换一次（例：鴨居 → 上枠）。
-                // 要領図 的 02 CSV 没有「番号」列（CmdPartAnalyzer 只能按出现顺序补号），
-                // 用补出来的号去查 parts_info.json 会命中错误的圈号 → 要領図 不做这一步，
-                // 部材名留空（写库时统一填「その他」）。
-                // 加工図 的「番号」也是按見込み表顺序补的（1、2、…），同样不去查圈号。
-                int memberNamed = isInstruction || isMachining
-                    ? 0
-                    : ApplyMemberNames(outputDirectory, stem, result.Parts, onLog);
+                // 部材名：
+                //   基本図：部品名 → 部材部品マスタ（縦枠 → 縦枠、上レール → 上ﾚｰﾙ、薄下枠 → 下枠）；
+                //           「縦枠」这种图上只写总称、实际分左右的行，后面再按マスタ拆成右 / 左两行。
+                //   アッセンブリ図：用「番号」在 parts_info.json 的 callouts 里找圈号，取该圈号所在零件图的
+                //           texts（去掉数字、去掉「XX部」）用 | 连接（例：番号 4 → 縦枠）；
+                //           取得的同时按 connJP1 / T_M_MergeName 置换一次（例：鴨居 → 上枠）。
+                //   要領図 / 加工図：没有可信的「番号」（按出现顺序补的），不去查圈号，部材名留空
+                //           （写库时统一填「その他」）。
+                int memberNamed;
 
-                // 基本図：備考 的参照先（斜线分隔）→ 1 行拆多条
-                // （部材名已经按原番号填好，拆出来的行直接复制原行的部材名 / 校验状态）
+                if (isInstruction || isMachining)
+                {
+                    memberNamed = 0;
+                }
+                else if (isBasic)
+                {
+                    memberNamed = ApplyBasicMemberNames(result.Parts, memberPartCatalog, onLog);
+                }
+                else
+                {
+                    memberNamed = ApplyMemberNames(outputDirectory, stem, result.Parts, onLog);
+                }
+
+                // 基本図：先按備考 的参照先（斜线分隔）1 行拆多条，再把「縦枠 / 縦枠_TN」这种
+                // 框部品里図紙上画了 2 件的拆成右 / 左两行（最终一行 = 参照先 × 左右）。
                 List<PartBasicInfo> rows = new List<PartBasicInfo>(result.Parts);
                 int splitGroups = 0;
                 int splitRows = 0;
+                int positionSplitGroups = 0;
+                int positionSplitRows = 0;
 
                 if (isBasic)
                 {
                     rows = CmdPartAnalyzer.SplitReferenceTagRows(rows, out splitGroups, out splitRows);
+
+                    // 部品表「員数」是 A〜E 的类型代号，实际件数去 tables 里的タイプ名員数表查：
+                    // 只有「框部品 且 2 件」才拆左右（1 件の 上枠 / 薄下枠、五金件は 1 行のまま）
+                    List<string> quantityNotes = new List<string>();
+                    BasicTypeQuantityTable quantityTable = BasicTypeQuantityTable.LoadFor(sources, quantityNotes);
+
+                    foreach (string note in quantityNotes)
+                    {
+                        PartAnalysisService.ReportLog(onLog, LogKind.Info, "  提示：" + note);
+                    }
+
+                    if (!quantityTable.IsEmpty)
+                    {
+                        PartAnalysisService.ReportLog(onLog, LogKind.Info,
+                            "  タイプ名員数表：" + quantityTable.Describe() +
+                            "（左右拆条只在件数 = 2 的框部品上生效）");
+                    }
+                    else
+                    {
+                        PartAnalysisService.ReportLog(onLog, LogKind.Info,
+                            "  タイプ名員数表 が見つからないため、框部品の左右拆条は「員数」が数字の行だけ判定します");
+                    }
+
+                    rows = CmdPartAnalyzer.SplitLeftRightMemberRows(rows, memberPartCatalog, quantityTable,
+                        out positionSplitGroups, out positionSplitRows);
                 }
 
                 // 図番（PDF 文件名）第 5 位是 Z = 特注品：读到的行一律记「特注品」（已有值的行不覆盖）
@@ -871,11 +943,20 @@ namespace MSIFAITOOLS.Services
                         splitRows));
                 }
 
-                if (memberNamed > 0)
+                if (positionSplitGroups > 0)
                 {
                     PartAnalysisService.ReportLog(onLog, LogKind.Info, string.Format(
-                        "  部材名：{0} 行按「番号 → 圈号 → 零件图 texts」取自 {1}",
-                        memberNamed, PartsInfoIndex.FileName));
+                        "  {0} 左右拆条：{1} 条框部品按「タイプ名員数表 = 2 件」拆成右 / 左（新增 {2} 行）",
+                        PdfCategoryNames.Basic, positionSplitGroups, positionSplitRows));
+                }
+
+                if (memberNamed > 0)
+                {
+                    PartAnalysisService.ReportLog(onLog, LogKind.Info, isBasic
+                        ? string.Format("  部材名：{0} 行按「部品名 → 部材部品マスタ（没有时用置换表兜底）」取得",
+                            memberNamed)
+                        : string.Format("  部材名：{0} 行按「番号 → 圈号 → 零件图 texts」取自 {1}",
+                            memberNamed, PartsInfoIndex.FileName));
                 }
 
                 PartAnalysisService.LogSampleRows(onLog, rows);
@@ -891,7 +972,7 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
-        /// 【第 1 步】填「部材名」：用每行的「番号」到该页目录的 <c>parts_info.json</c> 找圈号
+        /// 【第 1 步・アッセンブリ図】填「部材名」：用每行的「番号」到该页目录的 <c>parts_info.json</c> 找圈号
         /// （<c>"text": "4"</c> 且 <c>"display": "④4"</c> 的 <c>callouts</c>），
         /// 取该圈号所在零件图（<c>index</c>）的全部 <c>texts</c>，<b>去掉含数字的文字</b>、
         /// <b>去掉「XX部」形式的位置标记</b>，剩下的去重后用 <c>|</c> 连接
@@ -934,6 +1015,86 @@ namespace MSIFAITOOLS.Services
                 }
 
                 string memberName = index.ResolveCalloutMemberName(part.Number);
+
+                if (memberName.Length == 0)
+                {
+                    continue;
+                }
+
+                part.MemberName = memberName;
+
+                if (!string.Equals(part.MemberName, memberName, StringComparison.Ordinal))
+                {
+                    replaced++;
+                }
+
+                named++;
+            }
+
+            ReportMemberNameReplacement(named, replaced, onLog);
+
+            return named;
+        }
+
+        /// <summary>
+        /// 【第 1 步・基本図】填「部材名」：<b>部品名 → 部材部品マスタ</b>
+        /// （<see cref="MemberPartCatalog.ResolveMemberNameForText"/>）。
+        ///
+        /// <para>
+        /// <b>为什么基本図 不用 <see cref="ApplyMemberNames"/> 的圈号</b>：基本図 的部品表「番号」只是表格行号，
+        /// 不是图纸上的圈号 —— 拿它去查 <c>parts_info.json</c> 会命中别的圈号，取到整张零件图的全部 texts
+        /// （<c>W</c> / <c>H</c> / <c>鴨居|上レール</c> …），所以改为按部品名 查マスタ。
+        /// </para>
+        ///
+        /// <para>
+        /// マスタ 里既没有部材名、也没有部品名对应的部品名（例：<c>縦枠_TN</c>）时先留空；
+        /// <c>縦枠</c> / <c>縦枠_TN</c> 这种左右通用の総称随后由
+        /// <see cref="CmdPartAnalyzer.SplitLeftRightMemberRows"/> 在「タイプ名員数表 = 2 件」时拆成右 / 左两行，
+        /// 拆出来的行会带上部材名。
+        /// 仍然为空的行写库时统一填「その他」。
+        /// </para>
+        ///
+        /// <para>
+        /// <b>置换表的兜底</b>：マスタ 取不到时再看 <see cref="MemberNameReplacementCatalog.Replace"/>，
+        /// 置换结果和部品名不同（例：<c>鴨居 → 上枠</c>）就把部品名本身交给
+        /// <see cref="PartBasicInfo.MemberName"/> 的 setter，由 setter 按同一张置换表换成显示用部材名。
+        /// 这样マスタ 没有、但置换表里有的叫法也不会丢。
+        /// </para>
+        /// </summary>
+        /// <param name="parts">该図番的全部部品明细（可修改其中对象的属性）。</param>
+        /// <param name="catalog">部材部品マスタ（<see cref="MemberPartCatalogLoader.LoadFor"/> 的结果；可为 <c>null</c>）。</param>
+        /// <param name="onLog">日志输出（置换结果 / 置换表读不到时的提示）。</param>
+        /// <returns>填了部材名的行数。</returns>
+        private static int ApplyBasicMemberNames(IList<PartBasicInfo> parts, MemberPartCatalog catalog,
+            Action<LogKind, string> onLog)
+        {
+            if (parts == null || parts.Count == 0 || catalog == null || catalog.IsEmpty)
+            {
+                return 0;
+            }
+
+            int named = 0;
+            int replaced = 0;
+
+            foreach (PartBasicInfo part in parts)
+            {
+                if (part == null)
+                {
+                    continue;
+                }
+
+                string memberName = catalog.ResolveMemberNameForText(part.PartName);
+
+                if (memberName.Length == 0)
+                {
+                    // マスタ里没有的部品名：置换表（鴨居 → 上枠）里有登记时，把部品名交给 setter 置换
+                    string replacedPartName = MemberNameReplacementCatalog.Replace(part.PartName);
+
+                    if (!string.Equals(replacedPartName, part.PartName, StringComparison.Ordinal))
+                    {
+                        memberName = part.PartName;
+                    }
+                }
 
                 if (memberName.Length == 0)
                 {

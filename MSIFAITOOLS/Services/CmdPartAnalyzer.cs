@@ -741,6 +741,395 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
+        /// 基本図：把「図紙上画了 2 件、但部品表只写一个总称」的<b>框</b>部品行拆成
+        /// <b>右 / 左</b>（縦材）或 <b>上 / 下</b>（横材）两行（<b>不调用 AI</b>、不写文件）。
+        ///
+        /// <para>
+        /// <b>什么时候拆</b>：下面 3 条同时成立才拆 ——
+        /// <list type="number">
+        ///   <item><b>框部品</b>：部品名 里有「枠」（<c>縦枠</c> / <c>縦枠_TN</c> / <c>上枠</c> / <c>薄下枠</c> …）。
+        ///         <b>五金件（ｼﾞｮｲﾝﾄ金具 / 戸当り / 樹脂つば / ﾈｼﾞ / ﾗﾍﾞﾙ / ﾚｰﾙ …）绝对不拆</b>
+        ///         —— 见 <see cref="IsFramePartName"/>；</item>
+        ///   <item><b>図紙上画了 2 件</b>：部品表「員数」列的件数 = <b>2</b>。
+        ///         「員数」写的是 <c>A</c>〜<c>E</c> 这种类型代号时，先由
+        ///         <see cref="BasicTypeQuantityTable"/> 按「タイプ名」員数表 换成实际件数
+        ///         （<c>C</c> → 2 件 / <c>A</c> → 1 件）；1 件・3 件以上・件数不明 → 不拆；</item>
+        ///   <item><b>方向能定</b>：部品名 里有「縦」→ 右 / 左、有「横」→ 上 / 下
+        ///         （どちらも無い框は方向が決まらないので不拆）。</item>
+        /// </list>
+        /// 例（H310A20009）：<c>縦枠</c> 員数 <c>C</c> = 2 → <c>右縦枠</c> + <c>左縦枠</c>、
+        /// <c>縦枠_TN</c> 員数 <c>D</c> = 2 → <c>右縦枠_TN</c> + <c>左縦枠_TN</c>。
+        /// </para>
+        ///
+        /// <para>
+        /// <b>不拆的例子</b>（員数 が 2 でも框でなければ・框でも 1 件なら拆らない）：
+        /// <list type="bullet">
+        ///   <item><c>上枠</c> 員数 1 / <c>薄下枠</c> 員数 <c>A</c> = 1 → 図紙に 1 件しか無いので不拆；</item>
+        ///   <item><c>戸当り</c> 員数 4 → 1 行 4 件（左右 2 件ずつではない）ので不拆；</item>
+        ///   <item><c>樹脂つば</c> 員数 <c>E</c> = 2 / <c>下レール</c> 員数 <c>E</c> = 2
+        ///         → 件数は 2 だが<b>框ではない</b>（五金件・レール）ので不拆。</item>
+        /// </list>
+        /// </para>
+        ///
+        /// <para>
+        /// <b>拆出来的行</b>：<b>部品名 / 部材名都加同一个位置前缀</b>（与
+        /// <see cref="CmdCalloutPartSplitter"/> 的圈号拆条一致，<c>縦枠</c> → <c>右縦枠</c> / <c>左縦枠</c>）。
+        /// 部材部品マスタ 里有 <c>右縦枠</c> / <c>左縦枠</c> 这种登记时用マスタ 的写法
+        /// （见 <see cref="TryResolvePositionNames"/>），没有时直接用「位置 + 部品名」。
+        /// 其它列（員数 / 基本寸法 / 切断寸法 / 部品図番 / 部品コード / 参照元 / 校验状态 …）原样复制。
+        /// 第 1 条（右 / 上）沿用原「番号」，第 2 条（左 / 下）接在该図番最大番号之后连续编号。
+        /// 备注追加 <c>位置：右</c> / <c>位置：左</c>；原始備考清空，避免后续参照先拆条再拆一次。
+        /// </para>
+        ///
+        /// <para>
+        /// <b>调用时机</b>：基本図 的部材名算好之后、<see cref="SplitReferenceTagRows"/> 之后 ——
+        /// 先按参照先拆条，再把每一条按左右拆开，最终一行 = 一个「参照先 × 左右」。
+        /// 拆出来的行不再按新番号去 <c>parts_info.json</c> 查（新番号在图纸上没有圈号）。
+        /// </para>
+        /// </summary>
+        /// <param name="parts">该図番的全部部品明细（<see cref="Analyze"/> 的结果，可修改其中对象的属性）。</param>
+        /// <param name="catalog">部材部品マスタ（<see cref="MemberPartCatalogLoader.LoadFor"/> 的结果；
+        /// 只用来决定拆出来的写法，可为 <c>null</c>）。</param>
+        /// <param name="quantityTable">该図番 的タイプ名 員数表（<see cref="BasicTypeQuantityTable.LoadFor"/> 的结果；
+        /// 拆不拆只看它算出来的件数，读不到时任何行都不拆）。</param>
+        /// <param name="splitGroupCount">实际拆条的部品行数（1 行 → 2 条）。</param>
+        /// <param name="addedRowCount">因拆条新增的行数（= 拆后的条数 - 原行数）。</param>
+        /// <returns>拆条后的全部行（顺序：原表顺序，拆出来的第 2 行紧跟在该行第 1 行后面）。</returns>
+        public static List<PartBasicInfo> SplitLeftRightMemberRows(IList<PartBasicInfo> parts,
+            MemberPartCatalog catalog, BasicTypeQuantityTable quantityTable,
+            out int splitGroupCount, out int addedRowCount)
+        {
+            splitGroupCount = 0;
+            addedRowCount = 0;
+
+            List<PartBasicInfo> rows = new List<PartBasicInfo>();
+
+            if (parts == null || parts.Count == 0)
+            {
+                return rows;
+            }
+
+            // 新番号 = 全图最大番号 + 1（边拆边递增）：同一张图的其它行不会和它重号
+            int nextNumber = 1;
+
+            foreach (PartBasicInfo part in parts)
+            {
+                if (part != null && part.Number >= nextNumber)
+                {
+                    nextNumber = part.Number + 1;
+                }
+            }
+
+            foreach (PartBasicInfo part in parts)
+            {
+                if (part == null)
+                {
+                    continue;
+                }
+
+                // 1) 框部品だけが対象：五金件（ｼﾞｮｲﾝﾄ金具 / 戸当り / 樹脂つば / ﾈｼﾞ / ﾗﾍﾞﾙ …）は絶対に拆らない
+                if (!IsFramePartName(part.PartName))
+                {
+                    rows.Add(part);
+                    continue;
+                }
+
+                // 2) 已经按位置拆过的行（备注里带「位置：」/ 部品名 已是 右縦枠 …）不再拆一次，避免前缀叠加
+                if (IsAlreadyPositionSplit(part))
+                {
+                    rows.Add(part);
+                    continue;
+                }
+
+                // 3) 割る方向：縦材 → 右 / 左、横材 → 上 / 下（どちらでも無い框は方向が決まらない）
+                string firstPosition;
+                string secondPosition;
+
+                if (!TryResolveSplitPositions(part.PartName, out firstPosition, out secondPosition))
+                {
+                    rows.Add(part);
+                    continue;
+                }
+
+                // 4) 図紙に 2 件画いてあるときだけ拆る：
+                //    部品表「員数」= C 等の类型代号 → タイプ名員数表 で件数に直す。
+                //    1 件（上枠 / 薄下枠）/ 4 件（戸当り）/ 件数不明（表が読めない）→ 1 行のまま
+                int? pieceCount = quantityTable == null
+                    ? null
+                    : quantityTable.ResolvePieceCount(part.Page, part.Quantity);
+
+                if (!pieceCount.HasValue || pieceCount.Value != 2)
+                {
+                    rows.Add(part);
+                    continue;
+                }
+
+                string firstMemberName;
+                string firstPartName;
+                string secondMemberName;
+                string secondPartName;
+
+                TryResolvePositionNames(catalog, part.PartName, firstPosition,
+                    out firstMemberName, out firstPartName);
+                TryResolvePositionNames(catalog, part.PartName, secondPosition,
+                    out secondMemberName, out secondPartName);
+
+                // 第 1 条（右 / 上）沿用原番号，第 2 条（左 / 下）接在该図番最大番号之后
+                rows.Add(CloneWithPosition(part, part.Number, firstPartName, firstMemberName, firstPosition));
+                rows.Add(CloneWithPosition(part, nextNumber++, secondPartName, secondMemberName, secondPosition));
+
+                splitGroupCount++;
+                addedRowCount++;
+            }
+
+            return rows;
+        }
+
+        /// <summary>框部品 の判定に使う文字：部品名 にこれが入っていれば框（<c>縦枠</c> / <c>上枠</c> / <c>薄下枠</c> …）。</summary>
+        private const string FramePartNameKeyword = "枠";
+
+        /// <summary>
+        /// <b>框ではない</b>部品を見分けるキーワード（NFKC 归一化して比較するので半角カナ / 全角カナ どちらでも当たる）：
+        /// 五金件 / ﾈｼﾞ / ﾗﾍﾞﾙ / ﾚｰﾙ / 戸当り / 樹脂 / ｽﾍﾟｰｻｰ … は
+        /// 部品名 に「枠」が入っていても拆らない。
+        /// </summary>
+        private static readonly string[] NonFramePartKeywords =
+        {
+            "金具", "ﾈｼﾞ", "ねじ", "ﾅｯﾄ", "ﾗﾍﾞﾙ", "ﾃｰﾌﾟ", "ｽﾍﾟｰｻｰ", "ﾋﾟｰｽ", "ｶﾊﾞｰ", "ｾｯﾄ",
+            "ﾚｰﾙ", "戸当り", "戸当たり", "樹脂", "取説", "ﾁﾗｼ", "ﾓﾍｱ", "ｽﾄﾗｲｶ", "ﾌﾞﾚｰｷ",
+            "ﾋﾞｽ", "ﾜｯｼｬｰ", "座金", "ﾎﾞﾙﾄ", "ﾀｯﾋﾟﾝ", "ｱﾝｶｰ",
+        };
+
+        /// <summary>
+        /// 部品名 が<b>框部品</b>かどうか：部品名 に「枠」が入っていて、
+        /// <see cref="NonFramePartKeywords"/> のどれも入っていないこと。
+        /// 例：<c>縦枠</c> / <c>縦枠_TN</c> / <c>上枠</c> / <c>薄下枠【ツバ無】</c> → <c>true</c>；
+        /// <c>戸当り</c> / <c>樹脂つば</c> / <c>上レール</c> / <c>ｼﾞｮｲﾝﾄ金具</c> → <c>false</c>。
+        /// </summary>
+        private static bool IsFramePartName(string partName)
+        {
+            string key = MemberPartCatalogLoader.NormalizeKey(partName);
+
+            if (key.Length == 0 || key.IndexOf(FramePartNameKeyword, StringComparison.Ordinal) < 0)
+            {
+                return false;
+            }
+
+            foreach (string keyword in NonFramePartKeywords)
+            {
+                string keywordKey = MemberPartCatalogLoader.NormalizeKey(keyword);
+
+                if (keywordKey.Length > 0 && key.IndexOf(keywordKey, StringComparison.Ordinal) >= 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>縦材 を拆ったときの第 1 条の位置（右）。</summary>
+        private const string SplitPositionRight = "右";
+
+        /// <summary>縦材 を拆ったときの第 2 条の位置（左）。</summary>
+        private const string SplitPositionLeft = "左";
+
+        /// <summary>横材 を拆ったときの第 1 条の位置（上）。</summary>
+        private const string SplitPositionTop = "上";
+
+        /// <summary>横材 を拆ったときの第 2 条の位置（下）。</summary>
+        private const string SplitPositionBottom = "下";
+
+        /// <summary>
+        /// 拆条的方向：部品名 に「縦」→ 右 / 左、「横」→ 上 / 下。
+        /// どちらも無い框（<c>上枠</c> / <c>下枠</c> 等、既に向きが決まっている部品）は <c>false</c>。
+        /// </summary>
+        private static bool TryResolveSplitPositions(string partName, out string firstPosition,
+            out string secondPosition)
+        {
+            firstPosition = string.Empty;
+            secondPosition = string.Empty;
+
+            string key = MemberPartCatalogLoader.NormalizeKey(partName);
+
+            if (key.Length == 0)
+            {
+                return false;
+            }
+
+            if (key.IndexOf("縦", StringComparison.Ordinal) >= 0)
+            {
+                firstPosition = SplitPositionRight;
+                secondPosition = SplitPositionLeft;
+
+                return true;
+            }
+
+            if (key.IndexOf("横", StringComparison.Ordinal) >= 0)
+            {
+                firstPosition = SplitPositionTop;
+                secondPosition = SplitPositionBottom;
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 拆出来的行要写的「部材名 / 部品名」：部材部品マスタ に <c>右縦枠</c> / <c>左縦枠</c> 这种
+        /// 「位置 + 部品名」の部材名 があり、それが<b>その部材の主部品</b>として登録されているときは
+        /// マスタ の書き方を使う（表記ゆれを吸収）。登録が無いときは「位置 + 部品名」をそのまま使う。
+        /// </summary>
+        /// <param name="catalog">部材部品マスタ（<c>null</c> 可）。</param>
+        /// <param name="partName">元の部品名（例：<c>縦枠</c>）。</param>
+        /// <param name="position">位置（<c>右</c> / <c>左</c> / <c>上</c> / <c>下</c>）。</param>
+        /// <param name="memberName">拆出来的部材名。</param>
+        /// <param name="positionedPartName">拆出来的部品名。</param>
+        /// <returns>参数不足（部品名 / 位置为空）时返回 <c>false</c>。</returns>
+        private static bool TryResolvePositionNames(MemberPartCatalog catalog, string partName,
+            string position, out string memberName, out string positionedPartName)
+        {
+            memberName = string.Empty;
+            positionedPartName = string.Empty;
+
+            string trimmed = (partName ?? string.Empty).Trim();
+
+            if (trimmed.Length == 0 || string.IsNullOrEmpty(position))
+            {
+                return false;
+            }
+
+            string candidate = position + trimmed;
+
+            if (catalog != null && !catalog.IsEmpty)
+            {
+                string catalogMemberName;
+                string catalogPartName;
+
+                if (catalog.TryGetMemberName(candidate, out catalogMemberName) &&
+                    TryGetPartName(catalog, catalogMemberName, candidate, out catalogPartName))
+                {
+                    memberName = catalogMemberName;
+                    positionedPartName = catalogPartName;
+
+                    return true;
+                }
+            }
+
+            // マスタ に登録が無い / 読めない：位置 + 部品名 をそのまま使う（縦枠 → 右縦枠 / 左縦枠）
+            memberName = candidate;
+            positionedPartName = candidate;
+
+            return true;
+        }
+
+        /// <summary>
+        /// 在部材名 下面找部品名（归一化比较）；找到时 <paramref name="actualPartName"/> 返回マスタ里的写法。
+        /// </summary>
+        private static bool TryGetPartName(MemberPartCatalog catalog, string memberName,
+            string expectedPartName, out string actualPartName)
+        {
+            actualPartName = string.Empty;
+
+            if (catalog == null || string.IsNullOrWhiteSpace(memberName) ||
+                string.IsNullOrWhiteSpace(expectedPartName))
+            {
+                return false;
+            }
+
+            string expectedKey = MemberPartCatalogLoader.NormalizeKey(expectedPartName);
+
+            if (expectedKey.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string partName in catalog.GetPartNames(memberName))
+            {
+                if (string.Equals(MemberPartCatalogLoader.NormalizeKey(partName), expectedKey,
+                    StringComparison.Ordinal))
+                {
+                    actualPartName = partName;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 该行是否已经按位置拆过，重复执行时不再拆一次（避免部品名 / 部材名的前缀叠加）：
+        /// <b>备注里已有「位置：」</b>（拆条时写进去的）或
+        /// <b>部品名 开头已经是位置（<c>右縦枠</c> / <c>左縦枠</c> / <c>上横枠</c> …）</b> 时算已拆过。
+        /// </summary>
+        private static bool IsAlreadyPositionSplit(PartBasicInfo part)
+        {
+            if (part == null)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(part.Remark) &&
+                part.Remark.IndexOf(CmdCalloutPartSplitter.RemarkPositionPrefix,
+                    StringComparison.Ordinal) >= 0)
+            {
+                return true;
+            }
+
+            string key = MemberPartCatalogLoader.NormalizeKey(part.PartName);
+
+            return key.Length > 0 && Array.IndexOf(PositionPrefixChars, key[0]) >= 0;
+        }
+
+        /// <summary>部品名 の先頭に付いていると「もう位置で分かれている」と見なす文字。</summary>
+        private static readonly char[] PositionPrefixChars = { '右', '左', '上', '下' };
+
+        /// <summary>
+        /// 复制一行并换掉「番号 / 部品名 / 部材名 / 备注」——
+        /// <see cref="PartBasicInfo"/> 的部品名只有构造函数能设，所以拆条时必须重建对象。
+        /// 部材名 走 <see cref="PartBasicInfo.MemberName"/> 的 setter（先加位置前缀再置换一次，
+        /// 与 <see cref="CmdCalloutPartSplitter"/> 的圈号拆条一致）。
+        /// </summary>
+        private static PartBasicInfo CloneWithPosition(PartBasicInfo source, int number, string partName,
+            string memberName, string position)
+        {
+            PartBasicInfo clone = new PartBasicInfo(source.DrawingNo, source.Page, number, partName,
+                source.PartDrawingNo, source.FrameKind, source.Quantity, source.BasicSize, source.CutSize,
+                source.PartCode);
+
+            clone.VerifyStatus = source.VerifyStatus;
+            clone.MemberName = memberName ?? string.Empty;
+            clone.MemberNameAiSuggestion = source.MemberNameAiSuggestion;
+            clone.HeightMin = source.HeightMin;
+            clone.HeightMax = source.HeightMax;
+            clone.WidthMin = source.WidthMin;
+            clone.WidthMax = source.WidthMax;
+            clone.Mitokomi = source.Mitokomi;
+            clone.CutFormula = source.CutFormula;
+            clone.UsageKind = source.UsageKind;
+            clone.SpecialNote = source.SpecialNote;
+            clone.Remark = BuildPositionRemark(source.Remark, position);
+            // 原始備考清空：备注里已经有「位置：」标记，后续参照先拆条不会再拆一次
+            clone.RawRemark = string.Empty;
+            clone.SourceKind = source.SourceKind;
+            clone.SourceTag = source.SourceTag;
+            clone.SourceFile = source.SourceFile;
+            clone.PdfFile = source.PdfFile;
+            clone.LoginTime = source.LoginTime;
+
+            return clone;
+        }
+
+        /// <summary>备注追加位置说明：<c>位置：右</c>（原备注非空时用 <c>；</c> 接在后面）。</summary>
+        private static string BuildPositionRemark(string remark, string position)
+        {
+            string marker = CmdCalloutPartSplitter.RemarkPositionPrefix + (position ?? string.Empty);
+
+            return string.IsNullOrEmpty(remark) ? marker : remark + "；" + marker;
+        }
+
+        /// <summary>
         /// 取拆条时要解析的「備考」：优先 <see cref="PartBasicInfo.RawRemark"/>（原始值），
         /// 从数据库读出的行没有原始值时才退回 <see cref="PartBasicInfo.Remark"/>。
         /// <para>
