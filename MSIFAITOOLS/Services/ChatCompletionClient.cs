@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -16,6 +17,12 @@ namespace MSIFAITOOLS.Services
             : base(message, innerException)
         {
         }
+
+        /// <summary>
+        /// 服务端要求的等待秒数（<c>429</c> 响应头 <c>Retry-After</c>）；没给时为 <c>null</c>。
+        /// 有值就按它等，比固定退避更准（等不够会继续被限流，等太久白等）。
+        /// </summary>
+        public double? RetryAfterSeconds { get; set; }
     }
 
     /// <summary>
@@ -90,6 +97,19 @@ namespace MSIFAITOOLS.Services
         /// <summary>本实例最近一次成功调用拿到的 token 用量（接口没返回 usage 时为 null）。</summary>
         public AiTokenUsage LastUsage { get; private set; }
 
+        /// <summary>
+        /// 最近一次调用的结束原因（OpenAI 的 <c>choices[0].finish_reason</c>）：
+        /// <c>stop</c> = 正常说完；<c>length</c> = 撞到最大 token 被截断；其它值原样。
+        /// 接口没给时为空字符串。
+        /// </summary>
+        public string LastFinishReason { get; private set; }
+
+        /// <summary>最近一次调用的回答是否被「最大 token 数」截断（<c>finish_reason = length</c>）。</summary>
+        public bool LastTruncated
+        {
+            get { return string.Equals(LastFinishReason, "length", StringComparison.OrdinalIgnoreCase); }
+        }
+
         public ChatCompletionClient(AiApiOptions options)
         {
             if (options == null)
@@ -141,6 +161,25 @@ namespace MSIFAITOOLS.Services
         /// <param name="messages">按时间顺序排列的对话消息（最后一条应为用户消息）。</param>
         public string Complete(string systemPrompt, IList<ChatCompletionMessage> messages)
         {
+            return Complete(systemPrompt, messages, CancellationToken.None, null);
+        }
+
+        /// <summary>
+        /// 同上，但可以中途取消、并且边生成边把增量交给 <paramref name="onDelta"/>。
+        /// <para>
+        /// <paramref name="onDelta"/> 非 null 时请求体带 <c>"stream":true</c>（SSE）：
+        /// 每收到一段增量就回调一次（回调在调用方所在线程，也就是后台线程里执行，
+        /// 更新界面请自己 <c>BeginInvoke</c>）。服务端忽略 stream 直接返回整包 JSON 时，
+        /// 也照常解析 —— 两条路径返回的都是<b>完整回答</b>。
+        /// </para>
+        /// <para>
+        /// 取消（<paramref name="cancelToken"/>）会抛 <see cref="OperationCanceledException"/>，
+        /// <b>不会</b>重试；超时 / 429 / 5xx 仍然自动重试。
+        /// </para>
+        /// </summary>
+        public string Complete(string systemPrompt, IList<ChatCompletionMessage> messages,
+            CancellationToken cancelToken, Action<string> onDelta)
+        {
             if (messages == null || messages.Count == 0)
             {
                 throw new ArgumentException("对话消息不能为空。", nameof(messages));
@@ -159,15 +198,20 @@ namespace MSIFAITOOLS.Services
                 return cliReply;
             }
 
-            string requestBody = BuildRequestBody(systemPrompt, messages);
+            bool streaming = onDelta != null;
+            string requestBody = BuildRequestBody(systemPrompt, messages, streaming);
             Exception lastError = null;
 
             for (int attempt = 1; attempt <= MaxAttemptCount; attempt++)
             {
+                cancelToken.ThrowIfCancellationRequested();
+
                 try
                 {
                     AiTokenUsage usage;
-                    string content = SendOnce(requestBody, out usage);
+                    string content = SendOnce(requestBody, out usage, cancelToken, streaming ? onDelta : null);
+
+                    LastUsage = usage;
 
                     // 每次成功调用都把 token 用量报给上层（主画面 →【运行日志】）
                     ReportUsage(usage);
@@ -180,7 +224,16 @@ namespace MSIFAITOOLS.Services
 
                     if (attempt < MaxAttemptCount)
                     {
-                        Thread.Sleep(attempt * 2000);
+                        // 429 优先按服务端给的 Retry-After 等（没有时 2s、4s 递增）
+                        int waitMs = ex.RetryAfterSeconds.HasValue
+                            ? (int)Math.Min(60000, Math.Max(1000, ex.RetryAfterSeconds.Value * 1000))
+                            : attempt * 2000;
+
+                        // 等待期间也要能取消（否则用户点了「停止」还要等完这段睡眠）
+                        if (cancelToken.WaitHandle.WaitOne(waitMs))
+                        {
+                            cancelToken.ThrowIfCancellationRequested();
+                        }
                     }
                 }
             }
@@ -237,13 +290,28 @@ namespace MSIFAITOOLS.Services
         /// <summary>真正发起 HTTP 请求并解析回复（同时取出 token 用量）。</summary>
         private string SendOnce(string requestBody, out AiTokenUsage usage)
         {
+            return SendOnce(requestBody, out usage, CancellationToken.None, null);
+        }
+
+        /// <summary>
+        /// 真正发起 HTTP 请求并解析回复。
+        /// <paramref name="onDelta"/> 非 null 时按 SSE 边收边回调（见 <see cref="ReadServerSentEvents"/>）；
+        /// 服务端没按 SSE 回（整包 JSON）时自动走普通解析，两条路径都返回完整回答。
+        /// </summary>
+        private string SendOnce(string requestBody, out AiTokenUsage usage, CancellationToken cancelToken,
+            Action<string> onDelta)
+        {
             usage = null;
+            LastFinishReason = string.Empty;
 
             byte[] payload = Encoding.UTF8.GetBytes(requestBody);
+            bool streaming = onDelta != null;
 
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, _options.Endpoint))
             using (CancellationTokenSource timeoutSource =
                 new CancellationTokenSource(TimeSpan.FromSeconds(_options.TimeoutSeconds)))
+            using (CancellationTokenSource linkedSource =
+                CancellationTokenSource.CreateLinkedTokenSource(cancelToken, timeoutSource.Token))
             {
                 // Cloudflare 的网关域名（gateway.ai.cloudflare.com/v1/{账号}/{网关}）认证头是 cf-aig-authorization；
                 // 账号级 REST 端点（…/ai/v1）用标准的 Authorization。两者不能混用：
@@ -277,20 +345,28 @@ namespace MSIFAITOOLS.Services
                 // 正文本身已经是 UTF-8 字节（Encoding.UTF8.GetBytes），不需要声明 charset。
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
+                if (streaming)
+                {
+                    request.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
+                }
+
                 HttpResponseMessage response = null;
-                string responseText;
 
                 try
                 {
-                    response = SharedClient.SendAsync(request, timeoutSource.Token).GetAwaiter().GetResult();
-                    responseText = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    // 流式：先只读响应头，正文边到边处理（否则要等整段回答生成完才拿得到）
+                    response = SharedClient.SendAsync(request,
+                        streaming ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
+                        linkedSource.Token).GetAwaiter().GetResult();
                 }
                 catch (OperationCanceledException ex)
                 {
+                    ThrowIfCancelled(cancelToken, ex);
                     throw new AiTransientException("请求超时（" + _options.TimeoutSeconds + " 秒）", ex);
                 }
                 catch (HttpRequestException ex)
                 {
+                    ThrowIfCancelled(cancelToken, ex);
                     throw new AiTransientException("网络错误：" + ex.Message, ex);
                 }
 
@@ -298,14 +374,20 @@ namespace MSIFAITOOLS.Services
                 {
                     int statusCode = (int)response.StatusCode;
 
-                    if (statusCode == 429 || statusCode >= 500)
+                    if (statusCode == 429 || statusCode >= 500 || !response.IsSuccessStatusCode)
                     {
-                        throw new AiTransientException("接口返回 " + statusCode + "：" + Shorten(responseText), null);
-                    }
+                        string errorBody = ReadBodySafely(response);
 
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        string failure = "接口返回 " + statusCode + "：" + Shorten(responseText);
+                        if (statusCode == 429 || statusCode >= 500)
+                        {
+                            AiTransientException transient = new AiTransientException(
+                                "接口返回 " + statusCode + "：" + Shorten(errorBody), null);
+                            transient.RetryAfterSeconds = ReadRetryAfterSeconds(response);
+
+                            throw transient;
+                        }
+
+                        string failure = "接口返回 " + statusCode + "：" + Shorten(errorBody);
 
                         if (_options.IsCloudflare && statusCode == 401)
                         {
@@ -314,15 +396,358 @@ namespace MSIFAITOOLS.Services
 
                         throw new InvalidOperationException(failure);
                     }
+
+                    if (streaming && IsEventStream(response))
+                    {
+                        return ReadServerSentEvents(response, onDelta, out usage, cancelToken);
+                    }
+
+                    // 非 SSE（没开流式，或者服务端忽略了 stream 直接给整包 JSON）
+                    string responseText = ReadBodySafely(response);
+
+                    // 同一个响应里既取正文，也取 token 用量（接口没返回 usage 时 usage = null）
+                    Dictionary<string, object> root = ParseResponse(responseText);
+
+                    usage = ExtractUsage(root);
+                    LastFinishReason = ExtractFinishReason(root);
+
+                    return ExtractContent(root, responseText);
+                }
+            }
+        }
+
+        /// <summary>取消 → 抛 <see cref="OperationCanceledException"/>（不重试）；超时仍按可重试异常处理。</summary>
+        private static void ThrowIfCancelled(CancellationToken cancelToken, Exception innerException)
+        {
+            if (cancelToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException("已取消 AI 请求。", innerException, cancelToken);
+            }
+        }
+
+        /// <summary>响应是不是 SSE（<c>text/event-stream</c>）。</summary>
+        private static bool IsEventStream(HttpResponseMessage response)
+        {
+            if (response == null || response.Content == null || response.Content.Headers.ContentType == null)
+            {
+                return false;
+            }
+
+            string mediaType = response.Content.Headers.ContentType.MediaType ?? string.Empty;
+
+            return mediaType.IndexOf("event-stream", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>读响应正文（读失败时返回空串，不掩盖原来的状态码错误）。</summary>
+        private static string ReadBodySafely(HttpResponseMessage response)
+        {
+            if (response == null || response.Content == null)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception)
+            {
+                return string.Empty;
+            }
+        }
+
+        /// <summary>
+        /// 读 SSE 流：每行 <c>data: {...}</c> 解析出增量，拼成完整回答并回调 <paramref name="onDelta"/>。
+        /// 兼容三种写法：<c>choices[0].delta.content</c>（标准）、<c>choices[0].message.content</c>
+        /// （个别网关把整段消息塞在一片里）、Workers AI 原生 <c>result.response</c>。
+        /// 取消时抛 <see cref="OperationCanceledException"/>（已经显示出去的部分由调用方自己保留）。
+        /// </summary>
+        private string ReadServerSentEvents(HttpResponseMessage response, Action<string> onDelta,
+            out AiTokenUsage usage, CancellationToken cancelToken)
+        {
+            usage = null;
+            StringBuilder full = new StringBuilder();
+
+            // 取消时把响应 Dispose 掉：正在阻塞的 ReadLine 会立刻抛异常，不用等它自己读完
+            using (cancelToken.Register(delegate
+            {
+                try
+                {
+                    response.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+            }))
+            {
+                try
+                {
+                    using (Stream stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                    using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        while (true)
+                        {
+                            string line;
+
+                            try
+                            {
+                                line = reader.ReadLine();
+                            }
+                            catch (Exception)
+                            {
+                                // 连接断了 / 响应被取消时 Dispose → 跳出循环，下面按「取消 or 已收到的内容」处理
+                                break;
+                            }
+
+                            if (line == null)
+                            {
+                                break;
+                            }
+
+                            if (cancelToken.IsCancellationRequested)
+                            {
+                                break;
+                            }
+
+                            if (line.Length == 0 || line[0] == ':')
+                            {
+                                continue;
+                            }
+
+                            if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+
+                            string data = line.Substring(5).Trim();
+
+                            if (data.Length == 0)
+                            {
+                                continue;
+                            }
+
+                            if (string.Equals(data, "[DONE]", StringComparison.OrdinalIgnoreCase))
+                            {
+                                break;
+                            }
+
+                            Dictionary<string, object> chunk = TryDeserializeChunk(data);
+
+                            if (chunk == null)
+                            {
+                                continue;
+                            }
+
+                            AiTokenUsage chunkUsage = ExtractUsage(chunk);
+
+                            if (chunkUsage != null)
+                            {
+                                usage = chunkUsage;
+                            }
+
+                            string reason = ExtractFinishReason(chunk);
+
+                            if (reason.Length > 0)
+                            {
+                                LastFinishReason = reason;
+                            }
+
+                            string delta = ExtractDelta(chunk);
+
+                            if (delta.Length == 0)
+                            {
+                                continue;
+                            }
+
+                            full.Append(delta);
+                            onDelta(delta);
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 下面统一判断取消
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 取消时响应被 Dispose
+                }
+                catch (IOException)
+                {
+                    // 连接中断
+                }
+            }
+
+            ThrowIfCancelled(cancelToken, null);
+
+            return full.ToString();
+        }
+
+        /// <summary>解析一片 SSE 的 JSON（解析失败返回 null，继续读下一片，不让一片坏数据打断整个回答）。</summary>
+        private static Dictionary<string, object> TryDeserializeChunk(string data)
+        {
+            try
+            {
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                serializer.MaxJsonLength = int.MaxValue;
+
+                return serializer.DeserializeObject(data) as Dictionary<string, object>;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>取一片 SSE 的增量文字（delta.content，兼容 message.content / result.response）。</summary>
+        private static string ExtractDelta(Dictionary<string, object> root)
+        {
+            if (root == null)
+            {
+                return string.Empty;
+            }
+
+            object choicesValue;
+
+            if (root.TryGetValue("choices", out choicesValue))
+            {
+                object[] choices = choicesValue as object[];
+
+                if (choices != null && choices.Length > 0)
+                {
+                    Dictionary<string, object> firstChoice = choices[0] as Dictionary<string, object>;
+
+                    string text = ReadContentText(ReadDictionary(firstChoice, "delta"));
+
+                    if (text == null)
+                    {
+                        text = ReadContentText(ReadDictionary(firstChoice, "message"));
+                    }
+
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        return text;
+                    }
+                }
+            }
+
+            string native = ReadNativeResponse(root);
+
+            return native ?? string.Empty;
+        }
+
+        /// <summary>从 message / delta 节点里取 <c>content</c>（没有这个字段时返回 null）。</summary>
+        private static string ReadContentText(Dictionary<string, object> node)
+        {
+            if (node == null)
+            {
+                return null;
+            }
+
+            object contentValue;
+
+            if (!node.TryGetValue("content", out contentValue) || contentValue == null)
+            {
+                return null;
+            }
+
+            return Convert.ToString(contentValue, CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>取 <c>choices[0].finish_reason</c>（没有时返回空串）。</summary>
+        private static string ExtractFinishReason(Dictionary<string, object> root)
+        {
+            if (root == null)
+            {
+                return string.Empty;
+            }
+
+            object choicesValue;
+
+            if (!root.TryGetValue("choices", out choicesValue))
+            {
+                return string.Empty;
+            }
+
+            object[] choices = choicesValue as object[];
+
+            if (choices == null || choices.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            Dictionary<string, object> firstChoice = choices[0] as Dictionary<string, object>;
+            object reasonValue;
+
+            if (firstChoice == null || !firstChoice.TryGetValue("finish_reason", out reasonValue) ||
+                reasonValue == null)
+            {
+                return string.Empty;
+            }
+
+            return Convert.ToString(reasonValue, CultureInfo.InvariantCulture) ?? string.Empty;
+        }
+
+        /// <summary>
+        /// 读 <c>429</c> 的 <c>Retry-After</c>（秒或 HTTP 日期）、<c>retry-after-ms</c>（毫秒）。
+        /// 都没有 / 解析不出来时返回 <c>null</c>（调用方退回固定退避）。
+        /// </summary>
+        private static double? ReadRetryAfterSeconds(HttpResponseMessage response)
+        {
+            if (response == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                RetryConditionHeaderValue retryAfter = response.Headers.RetryAfter;
+
+                if (retryAfter != null)
+                {
+                    if (retryAfter.Delta.HasValue)
+                    {
+                        return Math.Max(0, retryAfter.Delta.Value.TotalSeconds);
+                    }
+
+                    if (retryAfter.Date.HasValue)
+                    {
+                        return Math.Max(0, (retryAfter.Date.Value - DateTimeOffset.UtcNow).TotalSeconds);
+                    }
                 }
 
-                // 同一个响应里既取正文，也取 token 用量（接口没返回 usage 时 usage = null）
-                Dictionary<string, object> root = ParseResponse(responseText);
+                string[] names = { "Retry-After", "retry-after-ms" };
+                bool isMilliseconds = false;
 
-                usage = ExtractUsage(root);
+                foreach (string name in names)
+                {
+                    IEnumerable<string> values;
 
-                return ExtractContent(root, responseText);
+                    if (!response.Headers.TryGetValues(name, out values))
+                    {
+                        continue;
+                    }
+
+                    foreach (string raw in values)
+                    {
+                        double parsed;
+
+                        if (double.TryParse((raw ?? string.Empty).Trim(), NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out parsed) && parsed > 0)
+                        {
+                            return isMilliseconds ? parsed / 1000.0 : parsed;
+                        }
+                    }
+
+                    isMilliseconds = true;
+                }
             }
+            catch (Exception)
+            {
+                // 头解析异常：当作没给
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -339,7 +764,15 @@ namespace MSIFAITOOLS.Services
         /// </summary>
         private string BuildRequestBody(string systemPrompt, IList<ChatCompletionMessage> messages)
         {
-            string chatBody = BuildChatBody(systemPrompt, messages);
+            return BuildRequestBody(systemPrompt, messages, false);
+        }
+
+        /// <summary>
+        /// 同上，<paramref name="stream"/> = true 时请求体带 <c>"stream":true</c>（SSE 边生成边返回）。
+        /// </summary>
+        private string BuildRequestBody(string systemPrompt, IList<ChatCompletionMessage> messages, bool stream)
+        {
+            string chatBody = BuildChatBody(systemPrompt, messages, stream);
 
             if (!_options.IsCloudflareGatewayUniversal)
             {
@@ -350,14 +783,23 @@ namespace MSIFAITOOLS.Services
                 "\"headers\":{\"content-type\":\"application/json\"},\"query\":" + chatBody + "}]";
         }
 
-        /// <summary>拼装 OpenAI 兼容的聊天请求体（model / temperature / stream / messages）。</summary>
-        private string BuildChatBody(string systemPrompt, IList<ChatCompletionMessage> messages)
+        /// <summary>拼装 OpenAI 兼容的聊天请求体（model / temperature / max_tokens / stream / messages）。</summary>
+        private string BuildChatBody(string systemPrompt, IList<ChatCompletionMessage> messages, bool stream)
         {
             StringBuilder builder = new StringBuilder();
 
             builder.Append("{\"model\":\"").Append(EscapeJson(NormalizeModelForEndpoint(_options.Model, _options.Endpoint))).Append("\",");
             builder.Append("\"temperature\":0,");
-            builder.Append("\"stream\":false,");
+
+            // 显式给 max_tokens：不给时由接口默认值决定，有的网关默认很小 → 回答被截断却不报警。
+            // options.MaxTokens ≤ 0 时不发送该字段（交给接口默认）。
+            if (_options.MaxTokens > 0)
+            {
+                builder.Append("\"max_tokens\":")
+                    .Append(_options.MaxTokens.ToString(CultureInfo.InvariantCulture)).Append(",");
+            }
+
+            builder.Append(stream ? "\"stream\":true," : "\"stream\":false,");
             builder.Append("\"messages\":[");
             builder.Append("{\"role\":\"system\",\"content\":\"").Append(EscapeJson(systemPrompt ?? string.Empty)).Append("\"}");
 

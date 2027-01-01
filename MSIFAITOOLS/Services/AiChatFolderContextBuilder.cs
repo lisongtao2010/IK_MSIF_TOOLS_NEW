@@ -53,6 +53,13 @@ namespace MSIFAITOOLS.Services
         {
             get { return AiAppDataPath.Length > 0; }
         }
+
+        /// <summary>
+        /// 生成这份快照时文件夹的指纹（文件数 + 最新修改时间，见
+        /// <see cref="AiChatFolderContextBuilder.ComputeFingerprint"/>）。
+        /// 用来判断「文件夹内容有没有变过」——没变就不用重新读一遍。
+        /// </summary>
+        public string Fingerprint { get; set; }
     }
 
     /// <summary>
@@ -196,6 +203,67 @@ namespace MSIFAITOOLS.Services
         }
 
         /// <summary>
+        /// 算一个「文件夹有没有变过」的指纹：文件数 + 最新修改时间
+        /// （第一层文件 + <c>AiAppData</c> 递归的全部文件）。
+        /// 不读任何文件内容，只取元数据 —— 很快。
+        /// <para>
+        /// 算不出来（无权限 / 路径异常）时返回一个每次都不同的值，这样调用方的缓存一定不会命中
+        /// （宁可重新读一遍，也不要拿过期的快照回答）。
+        /// </para>
+        /// </summary>
+        public static string ComputeFingerprint(string folderPath)
+        {
+            string folder = (folderPath ?? string.Empty).Trim();
+
+            if (folder.Length == 0 || !Directory.Exists(folder))
+            {
+                return "missing:" + Guid.NewGuid().ToString("N");
+            }
+
+            try
+            {
+                int count = 0;
+                long maxTicks = 0;
+
+                foreach (string file in Directory.GetFiles(folder))
+                {
+                    count++;
+
+                    long ticks = File.GetLastWriteTimeUtc(file).Ticks;
+
+                    if (ticks > maxTicks)
+                    {
+                        maxTicks = ticks;
+                    }
+                }
+
+                string aiAppData = FindAiAppDataFolder(folder);
+
+                if (aiAppData.Length > 0 && Directory.Exists(aiAppData))
+                {
+                    foreach (string file in Directory.GetFiles(aiAppData, "*", SearchOption.AllDirectories))
+                    {
+                        count++;
+
+                        long ticks = File.GetLastWriteTimeUtc(file).Ticks;
+
+                        if (ticks > maxTicks)
+                        {
+                            maxTicks = ticks;
+                        }
+                    }
+                }
+
+                return count.ToString(CultureInfo.InvariantCulture) + ":" +
+                    maxTicks.ToString(CultureInfo.InvariantCulture);
+            }
+            catch (Exception)
+            {
+                return "error:" + Guid.NewGuid().ToString("N");
+            }
+        }
+
+        /// <summary>
         /// 根据文件夹路径生成上下文快照，并按用户问题给 AiAppData 里的図番排序。
         /// <para>
         /// 当前文件夹下（或当前文件夹本身就是）<c>AiAppData</c> 时，递归读取【开始分解】/ CMD 分析
@@ -217,7 +285,11 @@ namespace MSIFAITOOLS.Services
                 missing.AppendLine(folder.Length == 0 ? "（未选择文件夹）" : folder);
                 missing.AppendLine("该文件夹不存在或无法读取。");
 
-                return new AiChatFolderContext(folder, files, missing.ToString().TrimEnd());
+                AiChatFolderContext missingContext =
+                    new AiChatFolderContext(folder, files, missing.ToString().TrimEnd());
+                missingContext.Fingerprint = ComputeFingerprint(folder);
+
+                return missingContext;
             }
 
             string aiAppDataPath = FindAiAppDataFolder(folder);
@@ -354,8 +426,11 @@ namespace MSIFAITOOLS.Services
                 builder.AppendLine("（已达到文件内容摘录总上限，其余文件只列出文件名）");
             }
 
-            return new AiChatFolderContext(folder, files, builder.ToString().TrimEnd(),
+            AiChatFolderContext built = new AiChatFolderContext(folder, files, builder.ToString().TrimEnd(),
                 aiAppDataPath, aiAppDataFiles.Count);
+            built.Fingerprint = ComputeFingerprint(folder);
+
+            return built;
         }
 
         /// <summary>该文件是否支持内容摘录（文本 / PDF / Excel）。</summary>

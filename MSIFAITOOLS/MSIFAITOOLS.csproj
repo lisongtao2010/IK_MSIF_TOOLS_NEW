@@ -307,6 +307,7 @@
          特注品 Excel（文件名第 5 位 Z，.xls / .xlsx / .xlsm）的整表原文 → AI 判数量 →
          写部品基本信息「数量」列 + classify\特注品.json 的「員数」。 -->
     <Compile Include="Services\AiTokenUsage.cs" />
+    <Compile Include="Services\AiChatLog.cs" />
     <Compile Include="Services\SpecialProductQuantityAdvisor.cs" />
     <Compile Include="Services\SpecialProductQuantityPromptStore.cs" />
   </ItemGroup>

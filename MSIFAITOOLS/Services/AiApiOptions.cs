@@ -48,6 +48,20 @@ namespace MSIFAITOOLS.Services
         public const string TimeoutSettingKey = "AiTimeoutSeconds";
 
         /// <summary>
+        /// 单次回复的最大 token 数（请求体的 <c>max_tokens</c>）。
+        /// <b>为什么显式给</b>：不给时由接口默认值决定，有的网关默认很小，长回答被静默截断，
+        /// 调用方还以为是模型只说了这么多（现在会检查 <c>finish_reason = length</c> 并提示）。
+        /// 值 ≤ 0 = 不发送该字段（由接口默认决定）。
+        /// </summary>
+        public const int DefaultMaxTokens = 4096;
+
+        /// <summary>App.config 中的最大 token 键名。</summary>
+        public const string MaxTokensSettingKey = "AiMaxTokens";
+
+        /// <summary>环境变量名：最大 token 数（优先于 App.config）。</summary>
+        public const string MaxTokensEnvironmentKey = "MSIF_AI_MAX_TOKENS";
+
+        /// <summary>
         /// App.config 中的「密钥为空时是否允许用内置测试密钥兜底」开关键名。
         /// <para>
         /// 留空 / true = 允许（保持既有行为，内部同事的发布包照旧能用）；
@@ -229,6 +243,7 @@ namespace MSIFAITOOLS.Services
                 ? (IsCloudflare ? CloudflareDefaultModel : DefaultModel)
                 : model.Trim();
             TimeoutSeconds = timeoutSeconds <= 0 ? DefaultTimeoutSeconds : timeoutSeconds;
+            MaxTokens = ResolveMaxTokens();
             ConfigurationSource = string.IsNullOrWhiteSpace(source) ? SourceDefault : source;
             ClaudeCliPath = string.IsNullOrWhiteSpace(claudeCliPath) ? string.Empty : claudeCliPath.Trim();
             ClaudeModel = string.IsNullOrWhiteSpace(claudeModel) ? string.Empty : claudeModel.Trim();
@@ -416,6 +431,9 @@ namespace MSIFAITOOLS.Services
 
         /// <summary>单次请求超时（秒）。</summary>
         public int TimeoutSeconds { get; private set; }
+
+        /// <summary>单次回复的最大 token 数（请求体的 <c>max_tokens</c>；≤ 0 = 不发送该字段）。</summary>
+        public int MaxTokens { get; private set; }
 
         /// <summary>本次配置的实际来源（环境变量 / AI 设置画面 / App.config / 内置默认值）。</summary>
         public string ConfigurationSource { get; private set; }
@@ -905,6 +923,35 @@ namespace MSIFAITOOLS.Services
 
             source = SourceDefault;
             return defaultValue;
+        }
+
+        /// <summary>
+        /// 读「单次回复最大 token 数」：环境变量 <c>MSIF_AI_MAX_TOKENS</c> → App.config <c>AiMaxTokens</c>
+        /// → <see cref="DefaultMaxTokens"/>。写 0 或负数 = 不发送 <c>max_tokens</c>（交给接口默认）。
+        /// 解析不出来时用默认值（不因为一个写错的配置就让调用失败）。
+        /// </summary>
+        private static int ResolveMaxTokens()
+        {
+            string value = Environment.GetEnvironmentVariable(MaxTokensEnvironmentKey);
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                value = ReadAppSetting(MaxTokensSettingKey);
+            }
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return DefaultMaxTokens;
+            }
+
+            int parsed;
+
+            if (int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+            {
+                return parsed;
+            }
+
+            return DefaultMaxTokens;
         }
 
         private static string ReadAppSetting(string key)
